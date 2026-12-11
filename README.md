@@ -1,0 +1,145 @@
+# ormo-agent
+
+The open-source agent behind [Ormo](https://ormo.dev). It's a small Go binary that reads
+your machine's health and sends it to Ormo every few seconds.
+
+It runs on **Linux** and **macOS** (amd64 and arm64).
+
+## How it works
+
+- **It only sends data out.** Every few seconds the agent POSTs one JSON heartbeat to your
+  ingest endpoint, using your machine's token. It opens no ports and listens for nothing.
+- **It can't be controlled remotely.** The only thing it reads from the server's reply is
+  which kinds of data your workspace wants collected (Settings → Data collection).
+  Nothing in a reply can make it run a command.
+- **It's easy to audit.** About 2,500 lines of Go with two dependencies:
+  [gopsutil](https://github.com/shirou/gopsutil) and
+  [kardianos/service](https://github.com/kardianos/service). The full payload is defined in
+  [`types.go`](types.go).
+
+## What it collects
+
+| Data | Details |
+| --- | --- |
+| System | Hostname, OS and version, architecture, uptime, agent version |
+| CPU | Model, cores, usage overall and per core, load averages, temperature |
+| Memory | Used, available, cache, swap |
+| Disks | Each mount's size, usage and read / write rate |
+| Network | Receive and send rates and totals |
+| GPU | Name, utilisation, temperature, power and memory (NVIDIA via `nvidia-smi`, Apple via `ioreg`) |
+| Processes | The busiest processes: name, PID, CPU and memory. **Never their command lines.** |
+| Services | Recognised AI and infrastructure processes (Ollama, LM Studio, coding agents, n8n…) grouped by name, with their resource use |
+| Containers | Docker containers: name, image, state, health, CPU, memory, network, ports |
+| Package updates | How many updates are pending, checked every 3 hours with `apt`, `dnf`, `pacman` (`checkupdates`), `apk` or `brew` |
+
+Processes, services, containers and package updates can each be turned off for your
+workspace in **Settings → Data collection**.
+
+## Install
+
+The easiest way is the one-line command from your Ormo dashboard (**Add machine**). It
+downloads the right binary from this repo's Releases, checks its SHA-256, and registers a
+background service (systemd on Linux, launchd on macOS).
+
+The installer is [`scripts/install.sh`](scripts/install.sh) if you'd like to read it first.
+
+### Verify a release yourself
+
+Every release binary is built by GitHub Actions from a tagged commit, with a checksum and
+a signed provenance attestation:
+
+```sh
+sha256sum -c checksums.txt --ignore-missing
+gh attestation verify ormo-agent-linux-amd64 --repo liammews/ormo-agent
+```
+
+## Ormo CLI
+
+Run the companion CLI from a terminal. From this checkout:
+
+```sh
+make build
+./bin/ormo login
+```
+
+Enter the terminal code in the browser, then check the device and workspace before approving.
+For SSH, use `ormo login --no-browser` and open the printed URL on another device.
+Owners and admins can approve a login. Each approval creates a read-only key named
+**CLI on <hostname>** in **Settings → API keys**, where you can revoke it.
+
+Run `ormo status` for a fleet table with connection state, uptime, CPU, RAM and last check-in.
+Offline machines show their last check-in, and machines awaiting their first heartbeat show as pending.
+For one machine, run `ormo status mac-mini` to see its last heartbeat, CPU, memory, disks,
+network rates and top processes when available. Use a display name, hostname or exact device ID.
+Names are case-insensitive and spaces can be written as hyphens, so `mac-mini` matches
+`Mac Mini`. Both views use the API URL and key from your saved login.
+
+Use `ormo status --watch` for the fleet or `ormo status mac-mini --watch` for one machine.
+The terminal refreshes every five seconds. If the API is temporarily unavailable, the last
+snapshot stays on screen with a stale indicator and its last successful refresh time.
+Press Ctrl+C to exit. When piped, watch prints successive plain-text snapshots.
+
+Add `--json` to either view for machine-readable output (`ormo status --json` or
+`ormo status mac-mini --json`). Combining `--watch --json` streams one compact JSON object
+per line (NDJSON) on stdout and writes any transient refresh warnings to stderr.
+
+Other CLI commands:
+- `ormo alerts [machine] [--limit N] [--json]` — recent alerts across the workspace or for one machine
+- `ormo containers [machine] [--json]` — running Docker containers across your hosts or for one machine
+- `ormo open [machine] [--print]` — open the dashboard or a machine page in your browser (`ORMO_WEB_URL` overrides the web URL)
+- `ormo whoami [--json]` — show the signed-in workspace, API server, and fleet counts
+- `ormo logout` — remove saved credentials from this machine
+
+For an existing key, use `ormo login --key -` to read it from stdin. Browser and explicit
+key logins save credentials in an owner-only file under the OS user config directory
+(`ormo/credentials.json`). To verify a key in CI without saving it, set `ORMO_API_KEY`
+and run `ormo login`. Set `ORMO_API_URL` to point the CLI at a staging or local ingest
+server. Browser approval needs Postgres and Supabase Auth.
+
+## Run it by hand
+
+```sh
+ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest --token ormo_...
+```
+
+| Flag | Env var | Default | |
+| --- | --- | --- | --- |
+| `--endpoint` | `ORMO_ENDPOINT` | `http://localhost:4000/v1/ingest` | Ingest URL |
+| `--token` | `ORMO_TOKEN` | | This machine's token |
+| `--interval` | `ORMO_INTERVAL` | `2s` | How often to send a heartbeat (minimum 1s) |
+| `--top-procs` | `ORMO_TOP_PROCS` | `8` | How many top processes to report (0–25) |
+| `--device-id` | `ORMO_DEVICE_ID` | derived from the host ID | Override the machine's ID |
+| `--once` | | | Send one heartbeat and exit |
+| `--service` | | | `install`, `uninstall`, `start`, `stop` or `restart` the background service |
+
+## Build from source
+
+Requires the Go version in [`go.mod`](go.mod).
+
+```sh
+make build     # bin/ormo-agent for this machine
+make release   # every platform, into dist/, with checksums.txt
+make vet       # go vet + gofmt
+```
+
+## Security
+
+Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+This repo is public first so you can see exactly what runs on your machines, but
+contributions are welcome, especially from people who know their way around system
+metrics, Go or a particular platform.
+
+- **Bugs and questions:** open an issue.
+- **Pull requests:** for anything bigger than a small fix, open an issue first so we can
+  agree on the approach before you put time in.
+- **Keep the promises above:** the agent stays outbound-only, never accepts commands, and
+  never sends command lines. PRs that change that won't be merged.
+- **Security issues** go through [SECURITY.md](SECURITY.md), not public issues.
+
+## License
+
+[MIT](LICENSE). Third-party notices are in
+[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).

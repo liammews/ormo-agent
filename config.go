@@ -1,0 +1,107 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"flag"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/host"
+)
+
+func loadConfig() Config {
+	defaultEndpoint := envOr("ORMO_ENDPOINT", "http://localhost:4000/v1/ingest")
+	defaultToken := envOr("ORMO_TOKEN", "")
+	defaultDeviceID := envOr("ORMO_DEVICE_ID", "")
+	defaultInterval := parseDurationEnv("ORMO_INTERVAL", 2*time.Second)
+	defaultTopProcs := parseIntEnv("ORMO_TOP_PROCS", 8)
+
+	var cfg Config
+	flag.StringVar(&cfg.Endpoint, "endpoint", defaultEndpoint, "Ingest HTTP(S) endpoint URL")
+	flag.StringVar(&cfg.Token, "token", defaultToken, "Agent bearer token")
+	flag.StringVar(&cfg.DeviceID, "device-id", defaultDeviceID, "Override stable device identifier")
+	flag.DurationVar(&cfg.Interval, "interval", defaultInterval, "Heartbeat collection interval (e.g. 2s, 5s)")
+	flag.IntVar(&cfg.TopProcesses, "top-procs", defaultTopProcs, "Number of top processes to report")
+	flag.StringVar(&cfg.ServiceAction, "service", "", "Service control action: install, uninstall, start, stop, restart")
+	flag.BoolVar(&cfg.Once, "once", false, "Collect and send a single heartbeat then exit")
+	flag.Parse()
+
+	if cfg.Interval < time.Second {
+		cfg.Interval = time.Second
+	}
+	if cfg.TopProcesses < 0 {
+		cfg.TopProcesses = 0
+	}
+	if cfg.TopProcesses > 25 {
+		cfg.TopProcesses = 25
+	}
+	if strings.TrimSpace(cfg.DeviceID) == "" {
+		cfg.DeviceID = deriveDeviceID()
+	}
+
+	return cfg
+}
+
+func deriveDeviceID() string {
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "unknown-host"
+	}
+	hostID, err := host.HostID()
+	seed := hostname + ":" + runtime.GOOS + ":" + runtime.GOARCH
+	if err == nil && strings.TrimSpace(hostID) != "" {
+		seed = hostID + ":" + runtime.GOOS + ":" + runtime.GOARCH
+	}
+	sum := sha256.Sum256([]byte(seed))
+	slug := sanitizeSlug(hostname)
+	return slug + "-" + hex.EncodeToString(sum[:4])
+}
+
+func sanitizeSlug(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+			b.WriteRune(r)
+		} else if r == '.' || r == '_' || r == ' ' {
+			b.WriteRune('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "node"
+	}
+	if len(out) > 32 {
+		return out[:32]
+	}
+	return out
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func parseDurationEnv(key string, fallback time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return fallback
+}
+
+func parseIntEnv(key string, fallback int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
