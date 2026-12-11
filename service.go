@@ -52,6 +52,8 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	}
 
 	packages := NewPackageChecker()
+	checks := NewCheckRunner()
+	defer checks.Stop()
 	settings := defaultCollection
 
 	firstDelivered := false
@@ -63,12 +65,23 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		if !settings.Packages {
 			payload.Packages = nil
 		}
-		collect, err := sender.Send(ctx, payload)
-		if collect != nil {
-			settings = *collect
+		if !p.cfg.NoChecks {
+			payload.CheckResults = checks.Take(50)
+		}
+		reply, err := sender.Send(ctx, payload)
+		if reply != nil {
+			if reply.Collect != nil {
+				settings = *reply.Collect
+			}
+			if !p.cfg.NoChecks {
+				checks.Sync(ctx, reply.Checks)
+			}
 		}
 		if err != nil {
 			packages.Retry(payload.Packages)
+			if !isPermanentHTTPError(err) {
+				checks.Retry(payload.CheckResults)
+			}
 			log.Printf("heartbeat send error: %v", err)
 		} else if !firstDelivered {
 			firstDelivered = true
@@ -116,6 +129,9 @@ func runService(cfg Config) error {
 		svcCfg.Arguments = append(svcCfg.Arguments, "-token", cfg.Token)
 	}
 	svcCfg.Arguments = append(svcCfg.Arguments, "-interval", cfg.Interval.String())
+	if cfg.NoChecks {
+		svcCfg.Arguments = append(svcCfg.Arguments, "-no-checks")
+	}
 
 	prog := &agentProgram{cfg: cfg}
 	svc, err := service.New(prog, svcCfg)
