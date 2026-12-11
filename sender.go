@@ -26,9 +26,13 @@ func NewSender(cfg Config) *Sender {
 	}
 }
 
-// Send posts a heartbeat and returns the workspace's collection settings when the
-// ingest server includes them (older servers don't).
-func (s *Sender) Send(ctx context.Context, payload HeartbeatPayload) (*CollectionSettings, error) {
+type HeartbeatReply struct {
+	Collect *CollectionSettings `json:"collect"`
+	Checks  []AssignedCheck     `json:"checks"`
+}
+
+// Send posts a heartbeat and returns the server's collection settings and assigned checks.
+func (s *Sender) Send(ctx context.Context, payload HeartbeatPayload) (*HeartbeatReply, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("marshal heartbeat: %w", err)
@@ -54,11 +58,9 @@ func (s *Sender) Send(ctx context.Context, payload HeartbeatPayload) (*Collectio
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("ingest returned HTTP %d: %s", resp.StatusCode, string(msg))
 	}
-	var reply struct {
-		Collect *CollectionSettings `json:"collect"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&reply); err != nil {
+	var reply HeartbeatReply
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&reply); err != nil {
 		return nil, nil
 	}
-	return reply.Collect, nil
+	return &reply, nil
 }

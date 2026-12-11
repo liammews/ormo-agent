@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-const AgentVersion = "0.2.0"
+const AgentVersion = "0.3.0"
 
 type HeartbeatPayload struct {
 	DeviceID     string         `json:"deviceId"`
@@ -25,6 +25,29 @@ type HeartbeatPayload struct {
 	TopProcesses []ProcessSample   `json:"topProcesses"`
 	// Set only on the heartbeat after a package update check.
 	Packages *PackageCheck `json:"packages,omitempty"`
+	// Batched results from uptime checks assigned to this agent.
+	CheckResults []CheckResult `json:"checkResults,omitempty"`
+}
+
+type AssignedCheck struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Target         string `json:"target"`
+	IntervalSec    int    `json:"intervalSec"`
+	TimeoutMs      int    `json:"timeoutMs"`
+	ExpectedStatus *int   `json:"expectedStatus,omitempty"`
+	Keyword        string `json:"keyword,omitempty"`
+	SSLWarnDays    int    `json:"sslWarnDays,omitempty"`
+}
+
+type CheckResult struct {
+	CheckID      string  `json:"checkId"`
+	CheckedAt    string  `json:"checkedAt"`
+	OK           bool    `json:"ok"`
+	ResponseMs   *int    `json:"responseMs,omitempty"`
+	StatusCode   *int    `json:"statusCode,omitempty"`
+	Error        string  `json:"error,omitempty"`
+	SSLExpiresAt *string `json:"sslExpiresAt,omitempty"`
 }
 
 // CollectionSettings mirrors the workspace's Settings → Data collection. The
@@ -135,4 +158,5 @@ type Config struct {
 	TopProcesses  int
 	ServiceAction string
 	Once          bool
+	NoChecks      bool
 }

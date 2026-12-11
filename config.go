@@ -19,6 +19,7 @@ func loadConfig() Config {
 	defaultDeviceID := envOr("ORMO_DEVICE_ID", "")
 	defaultInterval := parseDurationEnv("ORMO_INTERVAL", 2*time.Second)
 	defaultTopProcs := parseIntEnv("ORMO_TOP_PROCS", 8)
+	defaultNoChecks := strings.EqualFold(envOr("ORMO_NO_CHECKS", ""), "true") || envOr("ORMO_NO_CHECKS", "") == "1"
 
 	var cfg Config
 	flag.StringVar(&cfg.Endpoint, "endpoint", defaultEndpoint, "Ingest HTTP(S) endpoint URL")
@@ -28,6 +29,7 @@ func loadConfig() Config {
 	flag.IntVar(&cfg.TopProcesses, "top-procs", defaultTopProcs, "Number of top processes to report")
 	flag.StringVar(&cfg.ServiceAction, "service", "", "Service control action: install, uninstall, start, stop, restart")
 	flag.BoolVar(&cfg.Once, "once", false, "Collect and send a single heartbeat then exit")
+	flag.BoolVar(&cfg.NoChecks, "no-checks", defaultNoChecks, "Disable running workspace-assigned uptime checks from this machine")
 	flag.Parse()
 
 	if cfg.Interval < time.Second {
