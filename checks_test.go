@@ -164,3 +164,12 @@ func TestCheckRunnerLifecycleAndRetry(t *testing.T) {
 
 	runner.Stop()
 }
+
+func TestPermanentHTTPErrorClassification(t *testing.T) {
+	if !isPermanentHTTPError(&ingestHTTPError{Status: 400, Body: "bad request"}) {
+		t.Fatal("expected HTTP 400 to be classified as permanent")
+	}
+	if isPermanentHTTPError(&ingestHTTPError{Status: 502, Body: "bad gateway"}) {
+		t.Fatal("expected HTTP 502 to be retriable")
+	}
+}

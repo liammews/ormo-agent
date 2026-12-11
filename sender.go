@@ -4,11 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 )
+
+type ingestHTTPError struct {
+	Status int
+	Body   string
+}
+
+func (e *ingestHTTPError) Error() string {
+	return fmt.Sprintf("ingest returned HTTP %d: %s", e.Status, e.Body)
+}
+
+func isPermanentHTTPError(err error) bool {
+	var httpErr *ingestHTTPError
+	return errors.As(err, &httpErr) && httpErr.Status >= 400 && httpErr.Status < 500
+}
 
 type Sender struct {
 	endpoint string
@@ -56,7 +71,7 @@ func (s *Sender) Send(ctx context.Context, payload HeartbeatPayload) (*Heartbeat
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("ingest returned HTTP %d: %s", resp.StatusCode, string(msg))
+		return nil, &ingestHTTPError{Status: resp.StatusCode, Body: string(msg)}
 	}
 	var reply HeartbeatReply
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&reply); err != nil {

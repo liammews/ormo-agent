@@ -79,7 +79,9 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		}
 		if err != nil {
 			packages.Retry(payload.Packages)
-			checks.Retry(payload.CheckResults)
+			if !isPermanentHTTPError(err) {
+				checks.Retry(payload.CheckResults)
+			}
 			log.Printf("heartbeat send error: %v", err)
 		} else if !firstDelivered {
 			firstDelivered = true
