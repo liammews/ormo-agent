@@ -55,6 +55,8 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	checks := NewCheckRunner()
 	defer checks.Stop()
 	settings := defaultCollection
+	currentInterval := clampInterval(p.cfg.Interval)
+	var ticker *time.Ticker
 
 	firstDelivered := false
 	sendOnce := func() {
@@ -76,6 +78,13 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 			if !p.cfg.NoChecks {
 				checks.Sync(ctx, reply.Checks)
 			}
+			if next, changed := resolveServerInterval(currentInterval, reply.IntervalSec); changed {
+				currentInterval = next
+				if ticker != nil {
+					ticker.Reset(currentInterval)
+				}
+				log.Printf("heartbeat interval adjusted to %s by server", currentInterval)
+			}
 		}
 		if err != nil {
 			packages.Retry(payload.Packages)
@@ -95,7 +104,7 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		return
 	}
 
-	ticker := time.NewTicker(p.cfg.Interval)
+	ticker = time.NewTicker(currentInterval)
 	defer ticker.Stop()
 
 	for {
