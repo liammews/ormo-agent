@@ -29,7 +29,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ -z "$ENDPOINT" ] || { [ -z "$TOKEN" ] && [ -z "$CODE" ]; }; then
-  echo "Usage: install.sh --endpoint <URL> (--code <INSTALL_CODE> | --token <TOKEN>) [--interval 2s] [--base-url <URL>] [--no-service]" >&2
+  echo "Usage: install.sh --endpoint <URL> (--code <INSTALL_CODE> | --token <TOKEN>) [--interval 5s] [--base-url <URL>] [--no-service]" >&2
   exit 1
 fi
 

@@ -42,8 +42,9 @@ func NewSender(cfg Config) *Sender {
 }
 
 type HeartbeatReply struct {
-	Collect *CollectionSettings `json:"collect"`
-	Checks  []AssignedCheck     `json:"checks"`
+	IntervalSec int                 `json:"intervalSec"`
+	Collect     *CollectionSettings `json:"collect"`
+	Checks      []AssignedCheck     `json:"checks"`
 }
 
 // Send posts a heartbeat and returns the server's collection settings and assigned checks.

@@ -13,11 +13,42 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 )
 
+const (
+	defaultHeartbeatInterval = 5 * time.Second
+	minHeartbeatInterval     = 5 * time.Second
+	maxServerInterval        = 60 * time.Second
+)
+
+func clampInterval(d time.Duration) time.Duration {
+	if d < minHeartbeatInterval {
+		return minHeartbeatInterval
+	}
+	return d
+}
+
+func resolveServerInterval(configured, current time.Duration, serverSec int) (time.Duration, bool) {
+	if serverSec <= 0 {
+		return current, false
+	}
+	floor := clampInterval(time.Duration(serverSec) * time.Second)
+	if floor > maxServerInterval {
+		floor = maxServerInterval
+	}
+	next := clampInterval(configured)
+	if floor > next {
+		next = floor
+	}
+	if next == current {
+		return current, false
+	}
+	return next, true
+}
+
 func loadConfig() Config {
 	defaultEndpoint := envOr("ORMO_ENDPOINT", "http://localhost:4000/v1/ingest")
 	defaultToken := envOr("ORMO_TOKEN", "")
 	defaultDeviceID := envOr("ORMO_DEVICE_ID", "")
-	defaultInterval := parseDurationEnv("ORMO_INTERVAL", 2*time.Second)
+	defaultInterval := parseDurationEnv("ORMO_INTERVAL", defaultHeartbeatInterval)
 	defaultTopProcs := parseIntEnv("ORMO_TOP_PROCS", 8)
 	defaultNoChecks := strings.EqualFold(envOr("ORMO_NO_CHECKS", ""), "true") || envOr("ORMO_NO_CHECKS", "") == "1"
 
@@ -25,16 +56,14 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.Endpoint, "endpoint", defaultEndpoint, "Ingest HTTP(S) endpoint URL")
 	flag.StringVar(&cfg.Token, "token", defaultToken, "Agent bearer token")
 	flag.StringVar(&cfg.DeviceID, "device-id", defaultDeviceID, "Override stable device identifier")
-	flag.DurationVar(&cfg.Interval, "interval", defaultInterval, "Heartbeat collection interval (e.g. 2s, 5s)")
+	flag.DurationVar(&cfg.Interval, "interval", defaultInterval, "Heartbeat collection interval (e.g. 5s, 10s; minimum 5s)")
 	flag.IntVar(&cfg.TopProcesses, "top-procs", defaultTopProcs, "Number of top processes to report")
 	flag.StringVar(&cfg.ServiceAction, "service", "", "Service control action: install, uninstall, start, stop, restart")
 	flag.BoolVar(&cfg.Once, "once", false, "Collect and send a single heartbeat then exit")
 	flag.BoolVar(&cfg.NoChecks, "no-checks", defaultNoChecks, "Disable running workspace-assigned uptime checks from this machine")
 	flag.Parse()
 
-	if cfg.Interval < time.Second {
-		cfg.Interval = time.Second
-	}
+	cfg.Interval = clampInterval(cfg.Interval)
 	if cfg.TopProcesses < 0 {
 		cfg.TopProcesses = 0
 	}
