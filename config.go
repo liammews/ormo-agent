@@ -26,13 +26,17 @@ func clampInterval(d time.Duration) time.Duration {
 	return d
 }
 
-func resolveServerInterval(current time.Duration, serverSec int) (time.Duration, bool) {
+func resolveServerInterval(configured, current time.Duration, serverSec int) (time.Duration, bool) {
 	if serverSec <= 0 {
 		return current, false
 	}
-	next := clampInterval(time.Duration(serverSec) * time.Second)
-	if next > maxServerInterval {
-		next = maxServerInterval
+	floor := clampInterval(time.Duration(serverSec) * time.Second)
+	if floor > maxServerInterval {
+		floor = maxServerInterval
+	}
+	next := clampInterval(configured)
+	if floor > next {
+		next = floor
 	}
 	if next == current {
 		return current, false

@@ -106,7 +106,7 @@ ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest --token ormo_...
 | --- | --- | --- | --- |
 | `--endpoint` | `ORMO_ENDPOINT` | `http://localhost:4000/v1/ingest` | Ingest URL |
 | `--token` | `ORMO_TOKEN` | | This machine's token |
-| `--interval` | `ORMO_INTERVAL` | `2s` | How often to send a heartbeat (minimum 1s) |
+| `--interval` | `ORMO_INTERVAL` | `5s` | How often to send a heartbeat (minimum 5s) |
 | `--top-procs` | `ORMO_TOP_PROCS` | `8` | How many top processes to report (0–25) |
 | `--device-id` | `ORMO_DEVICE_ID` | derived from the host ID | Override the machine's ID |
 | `--once` | | | Send one heartbeat and exit |

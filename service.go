@@ -55,7 +55,8 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	checks := NewCheckRunner()
 	defer checks.Stop()
 	settings := defaultCollection
-	currentInterval := clampInterval(p.cfg.Interval)
+	configuredInterval := clampInterval(p.cfg.Interval)
+	currentInterval := configuredInterval
 	var ticker *time.Ticker
 
 	firstDelivered := false
@@ -78,7 +79,7 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 			if !p.cfg.NoChecks {
 				checks.Sync(ctx, reply.Checks)
 			}
-			if next, changed := resolveServerInterval(currentInterval, reply.IntervalSec); changed {
+			if next, changed := resolveServerInterval(configuredInterval, currentInterval, reply.IntervalSec); changed {
 				currentInterval = next
 				if ticker != nil {
 					ticker.Reset(currentInterval)

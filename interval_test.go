@@ -21,19 +21,26 @@ func TestClampInterval(t *testing.T) {
 }
 
 func TestResolveServerInterval(t *testing.T) {
-	if next, changed := resolveServerInterval(5*time.Second, 0); changed || next != 5*time.Second {
+	if next, changed := resolveServerInterval(5*time.Second, 5*time.Second, 0); changed || next != 5*time.Second {
 		t.Fatalf("expected no change for 0, got %s (changed=%v)", next, changed)
 	}
-	if next, changed := resolveServerInterval(5*time.Second, 5); changed || next != 5*time.Second {
+	if next, changed := resolveServerInterval(5*time.Second, 5*time.Second, 5); changed || next != 5*time.Second {
 		t.Fatalf("expected no change for matching 5s, got %s (changed=%v)", next, changed)
 	}
-	if next, changed := resolveServerInterval(5*time.Second, 10); !changed || next != 10*time.Second {
+	// Server floor slows down a faster agent (5s -> 10s)
+	if next, changed := resolveServerInterval(5*time.Second, 5*time.Second, 10); !changed || next != 10*time.Second {
 		t.Fatalf("expected change to 10s, got %s (changed=%v)", next, changed)
 	}
-	if next, changed := resolveServerInterval(10*time.Second, 2); !changed || next != 5*time.Second {
-		t.Fatalf("expected server 2s clamped to 5s, got %s (changed=%v)", next, changed)
+	// Server floor never speeds up an agent configured slower than the floor (10s stays 10s when server says 5s)
+	if next, changed := resolveServerInterval(10*time.Second, 10*time.Second, 5); changed || next != 10*time.Second {
+		t.Fatalf("expected 10s preserved when server floor is 5s, got %s (changed=%v)", next, changed)
 	}
-	if next, changed := resolveServerInterval(5*time.Second, 300); !changed || next != 60*time.Second {
+	// If server floor drops back down, agent returns to its configured interval (15s -> 10s, not 5s)
+	if next, changed := resolveServerInterval(10*time.Second, 15*time.Second, 5); !changed || next != 10*time.Second {
+		t.Fatalf("expected return to configured 10s, got %s (changed=%v)", next, changed)
+	}
+	// Server floor caps at 60s
+	if next, changed := resolveServerInterval(5*time.Second, 5*time.Second, 300); !changed || next != 60*time.Second {
 		t.Fatalf("expected server 300s capped at 60s, got %s (changed=%v)", next, changed)
 	}
 }
