@@ -115,45 +115,38 @@ server. Browser approval needs Postgres and Supabase Auth.
 ## Docker
 
 For NAS boxes (Unraid, Synology, TrueNAS) and anything else that runs containers.
-Ormo → Add machine → **Docker** gives you this file with a one-time install code filled in.
+Ormo → Add machine → **Docker** gives you a `compose.yaml` with a one-time install code
+filled in. Save it in its own folder, then run:
 
-```yaml
-services:
-  ormo-agent:
-    image: ghcr.io/liammews/ormo-agent:latest
-    restart: unless-stopped
-    uts: host # report this machine's hostname
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    environment:
-      ORMO_ENDPOINT: "https://ormo.dev/v1/ingest"
-      ORMO_INSTALL_CODE: "oic_..." # swapped for a token on first start
-      ORMO_DOCKER_HOST: tcp://ormo-docker-proxy:2375
-    volumes:
-      - ormo-agent:/data # token and device ID
-      - /proc:/host/proc:ro
-      - /sys:/host/sys:ro
-      - /etc:/host/etc:ro
-      # - /mnt/user:/mnt/user:ro  # Unraid: array usage
-    depends_on: [ormo-docker-proxy]
-
-  # Read-only view of Docker for container stats: GET /containers only.
-  ormo-docker-proxy:
-    image: tecnativa/docker-socket-proxy:v0.4.2
-    restart: unless-stopped
-    environment: { CONTAINERS: 1, POST: 0, EVENTS: 0, PING: 0, VERSION: 0 }
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-
-volumes:
-  ormo-agent:
+```sh
+echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" > .env && docker compose up -d
 ```
 
-The image is a static binary on distroless, running as a non-root user with a
-read-only filesystem and no capabilities. It reads the host through the read-only
-mounts above, never the Docker socket directly. Services and package updates aren't
-reported from a container.
+The agent gets no view of your files:
+
+- **No host `/proc`, `/sys` or `/etc`.** CPU, memory, load, uptime and disk I/O come from
+  the kernel's host-wide counters, which the container's own `/proc` already shows. The
+  only host file it sees is `/etc/os-release` (and `/etc/unraid-version` on Unraid).
+- **Network counters** come from `ormo-netdev`, a sidecar on the host network that copies
+  `/proc/net/dev` into a 64 KB tmpfs volume every 2 seconds. It runs `cat`, `mv` and
+  `sleep`, nothing else.
+- **Disk sizes** come from an empty folder on the host disk, since `statfs` on any folder
+  reports its whole filesystem (`ORMO_DISKS=/host/disk=/`). On Unraid, folders inside
+  `/mnt/user` report per-share sizes, so `ormo-disks`, a sidecar with **no network**,
+  writes `stat -f` numbers for the array and any pools to a tmpfs file
+  (`ORMO_DISK_STATS_PATH`).
+- **Docker stats** go through [socket-proxy](https://github.com/wollomatic/socket-proxy),
+  which allows only `GET /containers/json` and `GET /containers/<id>/stats`, only from the
+  agent, on an internal network with no internet access. Inspect (which shows every
+  container's environment variables), logs, exec and all writes are refused.
+- **Every container** runs as a non-root user with a read-only filesystem, no
+  capabilities, `no-new-privileges` and a memory limit, and every image is pinned by
+  digest.
+- **The token** lives in the `ormo-agent` volume, swapped for the install code on first
+  start.
+
+The container doesn't report processes, services or package updates: it can only see
+its own.
 
 ## Run it by hand
 
@@ -173,6 +166,8 @@ ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest
 | `--device-id` | `ORMO_DEVICE_ID` | derived from the host ID | Override the machine's ID |
 | | `ORMO_INSTALL_CODE` | | One-time code to enrol with; the token it's swapped for is saved in the state dir |
 | `--enrol` | | | Enrol with the install code, save the token, and exit |
+| | `ORMO_DISKS` | discovered | Disks to report, as `path=name,…`: an empty folder per disk (the image uses this) |
+| | `ORMO_DISK_STATS_PATH` | | A file of `stat -f -c '%n %S %b %f %a'` lines to report disks from |
 | `--state-dir` | `ORMO_STATE_DIR` | see [above](#where-the-token-is-kept) | Where the token and device ID are kept (`/data` in the image) |
 | `--name` | `ORMO_NAME` | the hostname | Machine name to enrol with |
 | | `ORMO_HOSTNAME` | the kernel's | Hostname to report |

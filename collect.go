@@ -391,6 +391,9 @@ func readUnraidVersion() string {
 }
 
 func collectDisks(ctx context.Context, totalReadBps, totalWriteBps float64) []DiskSample {
+	if fixed, ok := fixedDisks(ctx, totalReadBps, totalWriteBps); ok {
+		return fixed
+	}
 	parts, err := disk.PartitionsWithContext(ctx, false)
 	if err != nil {
 		parts = nil

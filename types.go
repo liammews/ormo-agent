@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-const AgentVersion = "0.4.1"
+const AgentVersion = "0.5.0"
 
 type HeartbeatPayload struct {
 	DeviceID     string         `json:"deviceId"`
