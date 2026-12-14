@@ -43,6 +43,22 @@ background service (systemd on Linux, launchd on macOS).
 
 The installer is [`scripts/install.sh`](scripts/install.sh) if you'd like to read it first.
 
+### Where the token is kept
+
+The agent swaps the one-time install code for this machine's token and saves it in a file
+only the agent's user can read. The token never goes into the service definition or onto
+a command line, where every user on the machine could see it.
+
+| | Token file |
+| --- | --- |
+| Linux (root) | `/var/lib/ormo-agent/token` |
+| Linux (user) | `~/.config/ormo/token` |
+| macOS (root) | `/Library/Application Support/Ormo/token` |
+| macOS (user) | `~/Library/Application Support/Ormo/token` |
+
+Each token belongs to one machine and can only send that machine's metrics. Reconnecting
+the machine in Ormo revokes the old token straight away.
+
 ### Verify a release yourself
 
 Every release binary is built by GitHub Actions from a tagged commit, with a checksum and
@@ -142,18 +158,22 @@ reported from a container.
 ## Run it by hand
 
 ```sh
-ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest --token ormo_...
+# Once: swap an install code for a token, saved in the state dir
+ORMO_INSTALL_CODE=oic_... ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest --enrol
+# Then
+ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest
 ```
 
 | Flag | Env var | Default | |
 | --- | --- | --- | --- |
 | `--endpoint` | `ORMO_ENDPOINT` | `http://localhost:4000/v1/ingest` | Ingest URL |
-| `--token` | `ORMO_TOKEN` | | This machine's token |
+| | `ORMO_TOKEN` | | This machine's token, if you're not using an install code. (`--token` still works but shows the token in `ps`.) |
 | `--interval` | `ORMO_INTERVAL` | `5s` | How often to send a heartbeat (minimum 5s) |
 | `--top-procs` | `ORMO_TOP_PROCS` | `8` | How many top processes to report (0–25) |
 | `--device-id` | `ORMO_DEVICE_ID` | derived from the host ID | Override the machine's ID |
-| `--install-code` | `ORMO_INSTALL_CODE` | | One-time code to enrol with on first start (needs a state dir) |
-| `--state-dir` | `ORMO_STATE_DIR` | | Where the token and device ID are kept (`/data` in the image) |
+| | `ORMO_INSTALL_CODE` | | One-time code to enrol with; the token it's swapped for is saved in the state dir |
+| `--enrol` | | | Enrol with the install code, save the token, and exit |
+| `--state-dir` | `ORMO_STATE_DIR` | see [above](#where-the-token-is-kept) | Where the token and device ID are kept (`/data` in the image) |
 | `--name` | `ORMO_NAME` | the hostname | Machine name to enrol with |
 | | `ORMO_HOSTNAME` | the kernel's | Hostname to report |
 | `--once` | | | Send one heartbeat and exit |

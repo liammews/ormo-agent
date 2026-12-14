@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -47,47 +46,60 @@ func redeemURL(endpoint string) (string, error) {
 	return u.String(), nil
 }
 
-// ensureToken fills cfg.Token from, in order: the flag/env, the saved token, or by
-// redeeming cfg.InstallCode. Returns an error that explains what to do next.
+// ensureToken fills cfg.Token for a running agent from, in order: ORMO_TOKEN (or the
+// legacy -token flag), the saved token, or by redeeming cfg.InstallCode once. A saved
+// token beats the code, so a container that keeps ORMO_INSTALL_CODE in its environment
+// doesn't try to spend it again on every restart.
 func ensureToken(cfg *Config, client *http.Client) error {
 	if strings.TrimSpace(cfg.Token) != "" {
 		return nil
 	}
-	tokenPath := ""
-	if cfg.StateDir != "" {
-		tokenPath = filepath.Join(cfg.StateDir, tokenFileName)
-		if raw, err := os.ReadFile(tokenPath); err == nil {
-			if tok := strings.TrimSpace(string(raw)); tok != "" {
-				cfg.Token = tok
-				return nil
-			}
-		}
+	if tok := readSavedToken(cfg.StateDir); tok != "" {
+		cfg.Token = tok
+		return nil
 	}
 	if strings.TrimSpace(cfg.InstallCode) == "" {
-		return errors.New("no token: set ORMO_TOKEN, or ORMO_INSTALL_CODE (with ORMO_STATE_DIR) to enrol")
+		return errors.New("no token: set ORMO_INSTALL_CODE to enrol, or ORMO_TOKEN")
 	}
-	if tokenPath == "" {
-		return errors.New("ORMO_INSTALL_CODE needs ORMO_STATE_DIR, so the token survives restarts")
+	return enrol(cfg, client)
+}
+
+// enrolForInstall gets the token a service install will run with and saves it in the
+// state dir. Here a new install code (or token) wins over a saved one: reinstalling
+// with a fresh code is how a machine's token is rotated.
+func enrolForInstall(cfg *Config, client *http.Client) error {
+	switch {
+	case strings.TrimSpace(cfg.InstallCode) != "":
+		return enrol(cfg, client)
+	case strings.TrimSpace(cfg.Token) != "":
+		if err := prepareStateDir(cfg.StateDir); err != nil {
+			return err
+		}
+		if err := saveToken(cfg.StateDir, strings.TrimSpace(cfg.Token)); err != nil {
+			return fmt.Errorf("couldn't save the token: %w", err)
+		}
+		return nil
+	case readSavedToken(cfg.StateDir) != "":
+		return nil
+	default:
+		return fmt.Errorf("no token: set ORMO_INSTALL_CODE (or ORMO_TOKEN) in the environment, or save one in %s", tokenPath(cfg.StateDir))
 	}
-	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
-		return fmt.Errorf("can't create state dir %s: %w", cfg.StateDir, err)
+}
+
+// enrol redeems cfg.InstallCode and saves the token it gets back.
+func enrol(cfg *Config, client *http.Client) error {
+	if cfg.StateDir == "" {
+		return errors.New("enrolling needs a state dir (ORMO_STATE_DIR), so the token survives restarts")
 	}
 	// Fail before spending the code if the token couldn't be saved afterwards.
-	probe := filepath.Join(cfg.StateDir, ".write-test")
-	if err := os.WriteFile(probe, nil, 0o600); err != nil {
-		return fmt.Errorf("state dir %s isn't writable: %w", cfg.StateDir, err)
+	if err := prepareStateDir(cfg.StateDir); err != nil {
+		return err
 	}
-	_ = os.Remove(probe)
-
 	tok, err := redeemInstallCode(cfg, client)
 	if err != nil {
 		return err
 	}
-	tmp := tokenPath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(tok+"\n"), 0o600); err != nil {
-		return fmt.Errorf("enrolled, but couldn't save the token: %w", err)
-	}
-	if err := os.Rename(tmp, tokenPath); err != nil {
+	if err := saveToken(cfg.StateDir, tok); err != nil {
 		return fmt.Errorf("enrolled, but couldn't save the token: %w", err)
 	}
 	cfg.Token = tok

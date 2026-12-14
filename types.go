@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-const AgentVersion = "0.3.0"
+const AgentVersion = "0.4.0"
 
 type HeartbeatPayload struct {
 	DeviceID     string         `json:"deviceId"`
@@ -141,7 +141,8 @@ type ProcessSample struct {
 	CPUPct   float64 `json:"cpuPct"`
 	MemPct   float64 `json:"memPct"`
 	RSSBytes uint64  `json:"rssBytes"`
-	Cmd      string  `json:"cmd,omitempty"`
+	// No command line: other programs' arguments can hold secrets, so they never leave
+	// the machine (services.go reads a few locally to recognise LLM servers).
 }
 
 type PlatformTelemetry struct {
@@ -159,8 +160,12 @@ type Config struct {
 	ServiceAction string
 	Once          bool
 	NoChecks      bool
-	// Self-enrolment (Docker): redeem InstallCode once, keep the token in StateDir.
+	// Enrolment: redeem InstallCode once and keep the token in StateDir/token.
 	InstallCode string
 	StateDir    string
 	Name        string
+	// Enrol only: redeem the code, save the token and exit (for --no-service installs).
+	Enrol bool
+	// The token came from -token on the command line, where `ps` shows it.
+	TokenOnCommandLine bool
 }

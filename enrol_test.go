@@ -94,3 +94,83 @@ func TestEnsureTokenNeedsSomethingToGoOn(t *testing.T) {
 		t.Fatalf("explicit token: %v", err)
 	}
 }
+
+func TestEnrolForInstallRotatesWithANewCode(t *testing.T) {
+	issued := []string{"ormo_first", "ormo_second"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		tok := issued[0]
+		issued = issued[1:]
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": tok})
+	}))
+	defer srv.Close()
+
+	dir := filepath.Join(t.TempDir(), "state")
+	cfg := Config{Endpoint: srv.URL + "/v1/ingest", InstallCode: "oic_1", StateDir: dir}
+	if err := enrolForInstall(&cfg, srv.Client()); err != nil {
+		t.Fatal(err)
+	}
+	// Reinstalling with a fresh code replaces the saved token rather than reusing it.
+	cfg = Config{Endpoint: srv.URL + "/v1/ingest", InstallCode: "oic_2", StateDir: dir}
+	if err := enrolForInstall(&cfg, srv.Client()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSavedToken(dir); got != "ormo_second" {
+		t.Fatalf("saved token = %q", got)
+	}
+	info, _ := os.Stat(dir)
+	if info.Mode().Perm() != 0o700 {
+		t.Errorf("state dir mode = %v", info.Mode().Perm())
+	}
+}
+
+func TestEnrolForInstallSavesAGivenToken(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{Token: "ormo_given", StateDir: dir}
+	if err := enrolForInstall(&cfg, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(tokenPath(dir))
+	if err != nil || info.Mode().Perm() != 0o600 || readSavedToken(dir) != "ormo_given" {
+		t.Fatalf("token file: %v %v", err, info)
+	}
+	// With nothing new, a saved token is enough to install the service again.
+	if err := enrolForInstall(&Config{StateDir: dir}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := enrolForInstall(&Config{StateDir: t.TempDir()}, nil); err == nil {
+		t.Fatal("expected an error with no token anywhere")
+	}
+}
+
+func TestServiceArgumentsNeverCarryTheToken(t *testing.T) {
+	args := serviceArguments(Config{Endpoint: "https://x/v1/ingest", Token: "ormo_secret", StateDir: "/var/lib/ormo-agent", Interval: 5e9})
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "ormo_secret") || strings.Contains(joined, "-token") {
+		t.Fatalf("token in service args: %v", args)
+	}
+	if !strings.Contains(joined, "-state-dir /var/lib/ormo-agent") {
+		t.Fatalf("missing state dir: %v", args)
+	}
+}
+
+func TestStateDirFor(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	home := map[string]string{"HOME": "/Users/sam"}
+	cases := []struct {
+		goos string
+		root bool
+		env  map[string]string
+		want string
+	}{
+		{"darwin", false, home, "/Users/sam/Library/Application Support/Ormo"},
+		{"darwin", true, home, "/Library/Application Support/Ormo"},
+		{"linux", true, home, "/var/lib/ormo-agent"},
+		{"linux", false, home, "/Users/sam/.config/ormo"},
+		{"linux", false, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/h/cfg"}, "/h/cfg/ormo"},
+	}
+	for _, c := range cases {
+		if got := stateDirFor(c.goos, c.root, env(c.env)); got != c.want {
+			t.Errorf("%s root=%v: %q, want %q", c.goos, c.root, got, c.want)
+		}
+	}
+}

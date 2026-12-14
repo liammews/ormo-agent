@@ -4,8 +4,8 @@ set -eu
 # ormo-monitor agent one-line installer (macOS & Linux)
 # Usage:
 #   curl -fsSL https://get.ormo.dev/install.sh | sh -s -- --endpoint https://ingest.ormo.dev/v1/ingest --code oic_...
-#   (--code is a one-time install code from the dashboard; it is swapped for the agent token
-#    on this machine. --token ormo_... still works for passing a token directly.)
+#   (--code is a one-time install code from the dashboard; the agent swaps it for this
+#    machine's token and keeps that in a private file. --token ormo_... still works.)
 
 ENDPOINT=""
 TOKEN=""
@@ -111,43 +111,21 @@ chmod +x "$TMP_FILE"
 # (even if a prior install ran from a different path such as ~/ormo-agent).
 mv "$TMP_FILE" "$TARGET"
 
-# Swap the one-time install code for this machine's agent token. Done after the download
-# so a failed download doesn't burn the code.
-if [ -z "$TOKEN" ]; then
-  REDEEM_URL="${ENDPOINT%/v1/ingest}/v1/install/redeem"
-  echo "==> Exchanging install code"
-  RESPONSE=$(curl -sS -X POST "$REDEEM_URL" -H "Content-Type: application/json" \
-    -d "{\"code\":\"${CODE}\"}" -w '\n%{http_code}') || {
-    echo "Couldn't reach ${REDEEM_URL}" >&2
-    exit 1
-  }
-  STATUS=$(printf '%s' "$RESPONSE" | tail -n 1)
-  BODY=$(printf '%s' "$RESPONSE" | sed '$d')
-  if [ "$STATUS" != "200" ]; then
-    MESSAGE=$(printf '%s' "$BODY" | sed -n 's/.*"error":"\([^"]*\)".*/\1/p')
-    echo "Install code rejected: ${MESSAGE:-HTTP $STATUS}" >&2
-    exit 1
-  fi
-  TOKEN=$(printf '%s' "$BODY" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-  if [ -z "$TOKEN" ]; then
-    echo "Unexpected response from ${REDEEM_URL}" >&2
-    exit 1
-  fi
+# Enrol: the agent swaps the install code for this machine's token and saves it in a file
+# only this user can read (never on a command line or in the service definition). The code
+# and token go to it through the environment, which other users can't see.
+# Done after the download so a failed download doesn't burn the code, and before the old
+# service is removed so a rejected code leaves it running.
+echo "==> Enrolling"
+if [ "$NO_SERVICE" = "1" ]; then
+  ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -enrol
+  exit 0
 fi
+ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -enrol >/dev/null
 
-if [ "$NO_SERVICE" = "0" ]; then
-  "$TARGET" --service stop >/dev/null 2>&1 || true
-  "$TARGET" --service uninstall >/dev/null 2>&1 || true
-  echo "==> Registering background service..."
-  "$TARGET" --endpoint "$ENDPOINT" --token "$TOKEN" --interval "$INTERVAL" --service install
-  "$TARGET" --service start
-  echo "==> ormo-agent installed and running in the background!"
-else
-  echo "==> Installed binary at ${TARGET} (--no-service set)."
-  if [ -n "$CODE" ]; then
-    # The token only exists on this machine; show the command to start the agent with it.
-    echo "==> Start the agent with:"
-    echo "    ${TARGET} --endpoint ${ENDPOINT} --token ${TOKEN} --interval ${INTERVAL}"
-    echo "    Keep this token private: anyone with it can send data as this machine."
-  fi
-fi
+"$TARGET" --service stop >/dev/null 2>&1 || true
+"$TARGET" --service uninstall >/dev/null 2>&1 || true
+echo "==> Registering background service..."
+"$TARGET" -endpoint "$ENDPOINT" -interval "$INTERVAL" --service install
+"$TARGET" --service start
+echo "==> ormo-agent installed and running in the background!"

@@ -55,17 +55,23 @@ func loadConfig() Config {
 
 	var cfg Config
 	flag.StringVar(&cfg.Endpoint, "endpoint", defaultEndpoint, "Ingest HTTP(S) endpoint URL")
-	flag.StringVar(&cfg.Token, "token", defaultToken, "Agent bearer token")
+	flag.StringVar(&cfg.Token, "token", defaultToken, "Agent token (deprecated: visible in ps; use ORMO_TOKEN or the token file in -state-dir)")
 	flag.StringVar(&cfg.DeviceID, "device-id", defaultDeviceID, "Override stable device identifier")
 	flag.DurationVar(&cfg.Interval, "interval", defaultInterval, "Heartbeat collection interval (e.g. 5s, 10s; minimum 5s)")
 	flag.IntVar(&cfg.TopProcesses, "top-procs", defaultTopProcs, "Number of top processes to report")
 	flag.StringVar(&cfg.ServiceAction, "service", "", "Service control action: install, uninstall, start, stop, restart")
 	flag.BoolVar(&cfg.Once, "once", false, "Collect and send a single heartbeat then exit")
 	flag.BoolVar(&cfg.NoChecks, "no-checks", defaultNoChecks, "Disable running workspace-assigned uptime checks from this machine")
-	flag.StringVar(&cfg.InstallCode, "install-code", envOr("ORMO_INSTALL_CODE", ""), "One-time install code to enrol with (needs -state-dir)")
-	flag.StringVar(&cfg.StateDir, "state-dir", envOr("ORMO_STATE_DIR", ""), "Directory for the saved token and device ID")
+	flag.StringVar(&cfg.InstallCode, "install-code", envOr("ORMO_INSTALL_CODE", ""), "One-time install code to enrol with (prefer ORMO_INSTALL_CODE)")
+	flag.StringVar(&cfg.StateDir, "state-dir", envOr("ORMO_STATE_DIR", defaultStateDir()), "Directory for the saved token and device ID")
+	flag.BoolVar(&cfg.Enrol, "enrol", false, "Redeem the install code, save the token in -state-dir, then exit")
 	flag.StringVar(&cfg.Name, "name", envOr("ORMO_NAME", ""), "Machine name to enrol with (defaults to the hostname)")
 	flag.Parse()
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "token" {
+			cfg.TokenOnCommandLine = true
+		}
+	})
 
 	cfg.Interval = clampInterval(cfg.Interval)
 	if cfg.TopProcesses < 0 {

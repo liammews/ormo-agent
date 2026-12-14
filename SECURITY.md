@@ -20,6 +20,9 @@ Security fixes go into the latest release.
   no ports and accepts no commands.
 - **No remote execution.** Nothing the server sends back can make the agent run code.
   The only thing it reads from a reply is which kinds of data to collect.
+- **The token stays private.** It's kept in a file only the agent's user can read, never
+  in the service definition or on a command line. Each token is tied to one machine, can
+  only send that machine's metrics, and is revoked when the machine is reconnected.
 - **No command lines.** Processes are reported by name and resource use only. Full command
   lines, which can contain passwords, are never sent.
 - **Verifiable builds.** Every release binary has a SHA-256 checksum and a signed build

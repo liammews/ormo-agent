@@ -132,21 +132,23 @@ func runService(cfg Config) error {
 			"RunAtLoad":   true,
 		},
 	}
-	if cfg.Endpoint != "" {
-		svcCfg.Arguments = append(svcCfg.Arguments, "-endpoint", cfg.Endpoint)
-	}
-	if cfg.Token != "" {
-		svcCfg.Arguments = append(svcCfg.Arguments, "-token", cfg.Token)
-	}
-	svcCfg.Arguments = append(svcCfg.Arguments, "-interval", cfg.Interval.String())
-	if cfg.NoChecks {
-		svcCfg.Arguments = append(svcCfg.Arguments, "-no-checks")
-	}
+	// Never the token: service definitions are world-readable, and so are a running
+	// process's arguments. The service reads it from <state-dir>/token instead.
+	svcCfg.Arguments = serviceArguments(cfg)
 
 	prog := &agentProgram{cfg: cfg}
 	svc, err := service.New(prog, svcCfg)
 	if err != nil {
 		return err
+	}
+
+	if cfg.ServiceAction == "install" {
+		// Enrol only once the service can actually be installed, so a machine
+		// without a service manager doesn't spend the one-time install code.
+		if err := enrolForInstall(&cfg, nil); err != nil {
+			return err
+		}
+		log.Printf("token saved in %s (readable by this user only)", tokenPath(cfg.StateDir))
 	}
 
 	if cfg.ServiceAction != "" {
@@ -172,4 +174,16 @@ func runService(cfg Config) error {
 	}
 
 	return svc.Run()
+}
+
+func serviceArguments(cfg Config) []string {
+	var args []string
+	if cfg.Endpoint != "" {
+		args = append(args, "-endpoint", cfg.Endpoint)
+	}
+	args = append(args, "-state-dir", cfg.StateDir, "-interval", cfg.Interval.String())
+	if cfg.NoChecks {
+		args = append(args, "-no-checks")
+	}
+	return args
 }
