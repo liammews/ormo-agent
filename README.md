@@ -52,9 +52,9 @@ a command line, where every user on the machine could see it.
 | | Token file |
 | --- | --- |
 | Linux (root) | `/var/lib/ormo-agent/token` |
-| Linux (user) | `~/.config/ormo/token` |
-| macOS (root) | `/Library/Application Support/Ormo/token` |
-| macOS (user) | `~/Library/Application Support/Ormo/token` |
+| Linux (user) | `~/.config/ormo-agent/token` |
+| macOS (root) | `/Library/Application Support/ormo-agent/token` |
+| macOS (user) | `~/Library/Application Support/ormo-agent/token` |
 
 Each token belongs to one machine and can only send that machine's metrics. Reconnecting
 the machine in Ormo revokes the old token straight away.

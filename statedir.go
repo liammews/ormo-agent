@@ -16,10 +16,12 @@ import (
 // defaultStateDir is the state directory when -state-dir isn't given:
 //
 //	Linux, root:  /var/lib/ormo-agent
-//	Linux, user:  $XDG_CONFIG_HOME/ormo (~/.config/ormo)
-//	macOS, root:  /Library/Application Support/Ormo
-//	macOS, user:  ~/Library/Application Support/Ormo
-//	Windows:      %ProgramData%\Ormo (SYSTEM and Administrators only)
+//	Linux, user:  $XDG_CONFIG_HOME/ormo-agent (~/.config/ormo-agent)
+//	macOS, root:  /Library/Application Support/ormo-agent
+//	macOS, user:  ~/Library/Application Support/ormo-agent
+//	Windows:      %ProgramData%\ormo-agent (SYSTEM and Administrators only)
+//
+// Not "ormo": that's the CLI's config folder (and macOS ignores case).
 func defaultStateDir() string {
 	return stateDirFor(runtime.GOOS, os.Geteuid() == 0, os.Getenv)
 }
@@ -32,20 +34,20 @@ func stateDirFor(goos string, root bool, getenv func(string) string) string {
 		if base == "" {
 			base = `C:\ProgramData`
 		}
-		return filepath.Join(base, "Ormo")
+		return filepath.Join(base, "ormo-agent")
 	case "darwin":
 		if root || home == "" {
-			return "/Library/Application Support/Ormo"
+			return "/Library/Application Support/ormo-agent"
 		}
-		return filepath.Join(home, "Library", "Application Support", "Ormo")
+		return filepath.Join(home, "Library", "Application Support", "ormo-agent")
 	default:
 		if root || home == "" {
 			return "/var/lib/ormo-agent"
 		}
 		if xdg := getenv("XDG_CONFIG_HOME"); xdg != "" {
-			return filepath.Join(xdg, "ormo")
+			return filepath.Join(xdg, "ormo-agent")
 		}
-		return filepath.Join(home, ".config", "ormo")
+		return filepath.Join(home, ".config", "ormo-agent")
 	}
 }
 

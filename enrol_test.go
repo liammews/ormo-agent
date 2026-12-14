@@ -162,11 +162,11 @@ func TestStateDirFor(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"darwin", false, home, "/Users/sam/Library/Application Support/Ormo"},
-		{"darwin", true, home, "/Library/Application Support/Ormo"},
+		{"darwin", false, home, "/Users/sam/Library/Application Support/ormo-agent"},
+		{"darwin", true, home, "/Library/Application Support/ormo-agent"},
 		{"linux", true, home, "/var/lib/ormo-agent"},
-		{"linux", false, home, "/Users/sam/.config/ormo"},
-		{"linux", false, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/h/cfg"}, "/h/cfg/ormo"},
+		{"linux", false, home, "/Users/sam/.config/ormo-agent"},
+		{"linux", false, map[string]string{"HOME": "/h", "XDG_CONFIG_HOME": "/h/cfg"}, "/h/cfg/ormo-agent"},
 	}
 	for _, c := range cases {
 		if got := stateDirFor(c.goos, c.root, env(c.env)); got != c.want {
