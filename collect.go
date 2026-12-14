@@ -66,17 +66,7 @@ func NewCollector(cfg Config) *Collector {
 	if count, err := cpu.Counts(true); err == nil && count > 0 {
 		c.cpuCores = count
 	}
-	if unraidVer := readUnraidVersion(); unraidVer != "" {
-		c.platform = "unraid " + unraidVer
-	} else if hi, err := host.Info(); err == nil {
-		if hi.Platform != "" {
-			if hi.PlatformVersion != "" {
-				c.platform = strings.TrimSpace(hi.Platform + " " + hi.PlatformVersion)
-			} else {
-				c.platform = strings.TrimSpace(hi.Platform)
-			}
-		}
-	}
+	c.platform = platformLabel()
 
 	// Prime non-blocking CPU percent & network/disk counters
 	_, _ = cpu.Percent(0, false)
@@ -104,10 +94,7 @@ func (c *Collector) SetCollection(s CollectionSettings) {
 
 func (c *Collector) Collect(ctx context.Context) HeartbeatPayload {
 	now := time.Now().UTC()
-	hostname, _ := os.Hostname()
-	if hostname == "" {
-		hostname = c.deviceID
-	}
+	hostname := reportedHostname()
 
 	var uptime uint64
 	if u, err := host.UptimeWithContext(ctx); err == nil {
@@ -360,6 +347,20 @@ func readDiskIOTotals() (uint64, uint64, bool) {
 		wb += d.WriteBytes
 	}
 	return rb, wb, true
+}
+
+// platformLabel is the OS flavour, e.g. "ubuntu 24.04" or "unraid 7.4.1".
+func platformLabel() string {
+	if unraidVer := readUnraidVersion(); unraidVer != "" {
+		return "unraid " + unraidVer
+	}
+	if hi, err := host.Info(); err == nil && hi.Platform != "" {
+		if hi.PlatformVersion != "" {
+			return strings.TrimSpace(hi.Platform + " " + hi.PlatformVersion)
+		}
+		return strings.TrimSpace(hi.Platform)
+	}
+	return ""
 }
 
 func readUnraidVersion() string {

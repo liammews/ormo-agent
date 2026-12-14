@@ -42,6 +42,14 @@ case "$RAW_OS" in
   *) echo "Unsupported OS: $RAW_OS" >&2; exit 1 ;;
 esac
 
+# Unraid keeps nothing in /usr/local/bin across reboots and has no service manager.
+# Stop before the one-time install code is spent.
+if [ "$OS" = "linux" ] && [ "$NO_SERVICE" = "0" ] && [ -f /etc/unraid-version ]; then
+  echo "This is Unraid: run the agent with Docker instead (see the README, or Ormo → Add machine → Docker)." >&2
+  echo "Your install code hasn't been used." >&2
+  exit 1
+fi
+
 case "$RAW_ARCH" in
   x86_64|amd64) ARCH="amd64" ;;
   aarch64|arm64) ARCH="arm64" ;;

@@ -159,4 +159,8 @@ type Config struct {
 	ServiceAction string
 	Once          bool
 	NoChecks      bool
+	// Self-enrolment (Docker): redeem InstallCode once, keep the token in StateDir.
+	InstallCode string
+	StateDir    string
+	Name        string
 }

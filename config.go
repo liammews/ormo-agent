@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -61,6 +62,9 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.ServiceAction, "service", "", "Service control action: install, uninstall, start, stop, restart")
 	flag.BoolVar(&cfg.Once, "once", false, "Collect and send a single heartbeat then exit")
 	flag.BoolVar(&cfg.NoChecks, "no-checks", defaultNoChecks, "Disable running workspace-assigned uptime checks from this machine")
+	flag.StringVar(&cfg.InstallCode, "install-code", envOr("ORMO_INSTALL_CODE", ""), "One-time install code to enrol with (needs -state-dir)")
+	flag.StringVar(&cfg.StateDir, "state-dir", envOr("ORMO_STATE_DIR", ""), "Directory for the saved token and device ID")
+	flag.StringVar(&cfg.Name, "name", envOr("ORMO_NAME", ""), "Machine name to enrol with (defaults to the hostname)")
 	flag.Parse()
 
 	cfg.Interval = clampInterval(cfg.Interval)
@@ -71,17 +75,34 @@ func loadConfig() Config {
 		cfg.TopProcesses = 25
 	}
 	if strings.TrimSpace(cfg.DeviceID) == "" {
-		cfg.DeviceID = deriveDeviceID()
+		cfg.DeviceID = stableDeviceID(cfg.StateDir)
 	}
 
 	return cfg
 }
 
-func deriveDeviceID() string {
-	hostname, _ := os.Hostname()
-	if hostname == "" {
-		hostname = "unknown-host"
+// stableDeviceID derives the device ID, and with a state dir keeps the first one it
+// derived. In a container the host ID can fall back to the boot ID, which changes on
+// every reboot; the saved copy keeps the machine's ID steady.
+func stableDeviceID(stateDir string) string {
+	if stateDir == "" {
+		return deriveDeviceID()
 	}
+	path := filepath.Join(stateDir, "device-id")
+	if raw, err := os.ReadFile(path); err == nil {
+		if id := strings.TrimSpace(string(raw)); id != "" {
+			return id
+		}
+	}
+	id := deriveDeviceID()
+	if err := os.MkdirAll(stateDir, 0o700); err == nil {
+		_ = os.WriteFile(path, []byte(id+"\n"), 0o600)
+	}
+	return id
+}
+
+func deriveDeviceID() string {
+	hostname := reportedHostname()
 	hostID, err := host.HostID()
 	seed := hostname + ":" + runtime.GOOS + ":" + runtime.GOARCH
 	if err == nil && strings.TrimSpace(hostID) != "" {
