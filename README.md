@@ -96,6 +96,49 @@ key logins save credentials in an owner-only file under the OS user config direc
 and run `ormo login`. Set `ORMO_API_URL` to point the CLI at a staging or local ingest
 server. Browser approval needs Postgres and Supabase Auth.
 
+## Docker
+
+For NAS boxes (Unraid, Synology, TrueNAS) and anything else that runs containers.
+Ormo → Add machine → **Docker** gives you this file with a one-time install code filled in.
+
+```yaml
+services:
+  ormo-agent:
+    image: ghcr.io/liammews/ormo-agent:latest
+    restart: unless-stopped
+    uts: host # report this machine's hostname
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      ORMO_ENDPOINT: "https://ormo.dev/v1/ingest"
+      ORMO_INSTALL_CODE: "oic_..." # swapped for a token on first start
+      ORMO_DOCKER_HOST: tcp://ormo-docker-proxy:2375
+    volumes:
+      - ormo-agent:/data # token and device ID
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /etc:/host/etc:ro
+      # - /mnt/user:/mnt/user:ro  # Unraid: array usage
+    depends_on: [ormo-docker-proxy]
+
+  # Read-only view of Docker for container stats: GET /containers only.
+  ormo-docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.4.2
+    restart: unless-stopped
+    environment: { CONTAINERS: 1, POST: 0, EVENTS: 0, PING: 0, VERSION: 0 }
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  ormo-agent:
+```
+
+The image is a static binary on distroless, running as a non-root user with a
+read-only filesystem and no capabilities. It reads the host through the read-only
+mounts above, never the Docker socket directly. Services and package updates aren't
+reported from a container.
+
 ## Run it by hand
 
 ```sh
@@ -109,6 +152,10 @@ ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest --token ormo_...
 | `--interval` | `ORMO_INTERVAL` | `5s` | How often to send a heartbeat (minimum 5s) |
 | `--top-procs` | `ORMO_TOP_PROCS` | `8` | How many top processes to report (0–25) |
 | `--device-id` | `ORMO_DEVICE_ID` | derived from the host ID | Override the machine's ID |
+| `--install-code` | `ORMO_INSTALL_CODE` | | One-time code to enrol with on first start (needs a state dir) |
+| `--state-dir` | `ORMO_STATE_DIR` | | Where the token and device ID are kept (`/data` in the image) |
+| `--name` | `ORMO_NAME` | the hostname | Machine name to enrol with |
+| | `ORMO_HOSTNAME` | the kernel's | Hostname to report |
 | `--once` | | | Send one heartbeat and exit |
 | `--service` | | | `install`, `uninstall`, `start`, `stop` or `restart` the background service |
 
