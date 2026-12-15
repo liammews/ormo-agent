@@ -20,6 +20,10 @@ func TestDockerAllowlist(t *testing.T) {
 		{"GET", "http://docker/containers/json?all=0", true},
 		{"GET", "http://docker/v1.47/containers/json", true},
 		{"GET", "http://docker/containers/abc123/stats?stream=false&one-shot=true", true},
+		{"GET", "http://docker/events?since=1.0&until=2.0", true},
+		{"GET", "http://docker/v1.47/events", true},
+		{"POST", "http://docker/events", false},
+		{"GET", "http://docker/events/../containers/abc123/json", false},
 		{"GET", "http://docker/containers/abc123/json", false}, // inspect: env vars
 		{"GET", "http://docker/containers/abc123/logs", false},
 		{"POST", "http://docker/containers/abc123/exec", false},

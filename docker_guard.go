@@ -6,9 +6,10 @@ import (
 	"regexp"
 )
 
-// The only Docker API calls the agent makes: list running containers, and one stats
-// sample per container. The same allowlist as the socket proxy in the compose file.
-var dockerAllowedPath = regexp.MustCompile(`^(/v[0-9.]+)?/containers/(json|[a-zA-Z0-9_.-]+/stats)$`)
+// The only Docker API calls the agent makes: list running containers, one stats sample
+// per container, and the event log (containers dying or running out of memory). The
+// same allowlist as the socket proxy in the compose file.
+var dockerAllowedPath = regexp.MustCompile(`^(/v[0-9.]+)?/(containers/(json|[a-zA-Z0-9_.-]+/stats)|events)$`)
 
 // dockerAllowlist refuses any other request before it reaches the socket. With the
 // socket mounted straight into the container (an Unraid template, a TrueNAS app) it

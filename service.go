@@ -18,6 +18,9 @@ type agentProgram struct {
 	cfg    Config
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// Set while running as the service: records a clean stop, to tell a crash from a
+	// shutdown at the next start.
+	boot *BootTracker
 }
 
 func (p *agentProgram) Start(_ service.Service) error {
@@ -32,6 +35,24 @@ func (p *agentProgram) Start(_ service.Service) error {
 }
 
 func (p *agentProgram) Stop(_ service.Service) error {
+	// First, before waiting on anything: a shutdown doesn't wait long. Windows says
+	// when it's shutting down (Shutdown below), so there a plain stop isn't noted, and
+	// a crash after someone stops the service still counts as a crash.
+	if p.boot != nil && runtime.GOOS != "windows" {
+		p.boot.Stopping()
+	}
+	return p.stop()
+}
+
+// Shutdown is called instead of Stop when Windows shuts down or restarts.
+func (p *agentProgram) Shutdown(_ service.Service) error {
+	if p.boot != nil {
+		p.boot.Stopping()
+	}
+	return p.stop()
+}
+
+func (p *agentProgram) stop() error {
 	if p.cancel != nil {
 		p.cancel()
 	}
@@ -48,10 +69,21 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	// For `ormo-agent update`, which is run by hand and doesn't know the server. Only
 	// the service records these: a copy run in a terminal shares its state dir, and
 	// mustn't swap the service's server for its own.
+	events := &EventQueue{}
+	var oom *OOMWatcher
 	if !p.cfg.Once && !inTerminal() {
 		saveEndpoint(p.cfg.StateDir, p.cfg.Endpoint)
 		markStarted(p.cfg.StateDir)
+		// Events need the state dir to themselves: a copy run in a terminal would
+		// clear the service's notes.
+		p.boot = NewBootTracker(p.cfg.StateDir)
+		if reboot := p.boot.Start(time.Now()); reboot != nil {
+			events.Add(*reboot)
+		}
+		oom = NewOOMWatcher(p.cfg.StateDir)
+		defer oom.Close()
 	}
+	units := NewUnitWatcher()
 
 	// Short warm-up so the first CPU percent delta is meaningful.
 	select {
@@ -77,6 +109,22 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		payload.Packages = packages.Take()
 		if !settings.Packages {
 			payload.Packages = nil
+		}
+		now := time.Now()
+		if p.boot != nil {
+			p.boot.Tick(now)
+		}
+		if settings.EventsOn() {
+			if oom != nil {
+				events.Add(oom.Poll(now)...)
+			}
+			if settings.Containers {
+				events.Add(collector.ContainerDeaths(ctx, now)...)
+			}
+			payload.Events = events.Peek(maxEventsPerHeartbeat)
+			payload.FailedUnits = units.Failed(ctx, now)
+		} else {
+			events.Clear()
 		}
 		if !p.cfg.NoChecks {
 			payload.CheckResults = checks.Take(50)
@@ -107,6 +155,10 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 					log.Printf("token rejected; enrolled again with the install code")
 				}
 			}
+		}
+		if err == nil || isRejectedPayload(err) {
+			// Delivered, or refused as they are (too big, say): don't send them again.
+			events.Remove(payload.Events)
 		}
 		if err != nil {
 			packages.Retry(payload.Packages)

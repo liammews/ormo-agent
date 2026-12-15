@@ -88,6 +88,11 @@ func NewCollector(cfg Config) *Collector {
 }
 
 // SetCollection applies the workspace's data collection settings to the next Collect.
+// ContainerDeaths: containers that crashed or ran out of memory since the last call.
+func (c *Collector) ContainerDeaths(ctx context.Context, now time.Time) []MachineEvent {
+	return c.docker.ContainerDeaths(ctx, now)
+}
+
 func (c *Collector) SetCollection(s CollectionSettings) {
 	c.collection = s
 }
@@ -702,7 +707,19 @@ func (c *Collector) collectProcessesAndServices(ctx context.Context, limit int, 
 	})
 
 	if len(candidates) > limit {
-		candidates = candidates[:limit]
+		top := candidates[:limit:limit]
+		// The list is by CPU, so a memory alert could miss the process using the most
+		// memory. Add the biggest ones that didn't make it.
+		var biggest uint64
+		for _, cand := range top {
+			biggest = max(biggest, cand.sample.RSSBytes)
+		}
+		rest := append([]procCandidate(nil), candidates[limit:]...)
+		sort.Slice(rest, func(i, j int) bool { return rest[i].sample.RSSBytes > rest[j].sample.RSSBytes })
+		for i := 0; i < len(rest) && i < 3 && limit > 0 && rest[i].sample.RSSBytes > biggest; i++ {
+			top = append(top, rest[i])
+		}
+		candidates = top
 	}
 
 	// Only return process names and metrics — never transmit full command lines
