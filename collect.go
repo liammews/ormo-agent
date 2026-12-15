@@ -488,6 +488,9 @@ func collectDisks(ctx context.Context, totalReadBps, totalWriteBps float64) []Di
 		if p.Mountpoint != primaryMount && skipMount(p.Mountpoint, p.Fstype) {
 			continue
 		}
+		if runtime.GOOS == "darwin" && p.Mountpoint != primaryMount && skipDarwinMount(p.Mountpoint, p.Fstype, p.Opts) {
+			continue
+		}
 		if _, dup := seenMount[p.Mountpoint]; dup {
 			continue
 		}
@@ -576,6 +579,31 @@ func skipMount(mount, fstype string) bool {
 		return true
 	}
 	return false
+}
+
+// skipDarwinMount drops the volumes macOS mounts for itself or for a moment rather than
+// the disks you'd see in Finder: anything Finder hides (nobrowse), Xcode's device and
+// simulator volumes, and read-only disk images such as an app's installer .dmg left
+// mounted in /Volumes.
+func skipDarwinMount(mount, fstype string, opts []string) bool {
+	if fstype == "devicefs" ||
+		strings.Contains(mount, "/Library/Developer/") ||
+		strings.HasPrefix(mount, "/private/var/run/com.apple.security.cryptexd/") ||
+		strings.HasPrefix(mount, "/System/Library/AssetsV2/") {
+		return true
+	}
+	readOnly := false
+	for _, o := range opts {
+		switch o {
+		case "nobrowse":
+			return true
+		case "ro":
+			readOnly = true
+		}
+	}
+	// A read-only Mac volume in /Volumes is almost always a disk image. Read-only
+	// drives in other formats (an NTFS drive, which macOS mounts read-only) still count.
+	return readOnly && strings.HasPrefix(mount, "/Volumes/") && (fstype == "hfs" || fstype == "apfs")
 }
 
 type procCandidate struct {
