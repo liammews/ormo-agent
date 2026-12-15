@@ -29,6 +29,8 @@ type DockerCollector struct {
 	client  *http.Client
 	mu      sync.Mutex
 	prev    map[string]dockerPrevStat
+	// Docker's event log, from the first ContainerDeaths call.
+	events *dockerEventState
 }
 
 func NewDockerCollector() *DockerCollector {

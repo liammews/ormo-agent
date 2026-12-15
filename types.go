@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-const AgentVersion = "0.8.0"
+const AgentVersion = "0.9.0"
 
 type HeartbeatPayload struct {
 	DeviceID     string         `json:"deviceId"`
@@ -27,6 +27,10 @@ type HeartbeatPayload struct {
 	Packages *PackageCheck `json:"packages,omitempty"`
 	// Batched results from uptime checks assigned to this agent.
 	CheckResults []CheckResult `json:"checkResults,omitempty"`
+	// What happened since the last heartbeat: reboots, kills, container deaths.
+	Events []MachineEvent `json:"events,omitempty"`
+	// systemd units in the failed state; nil where there's no systemd.
+	FailedUnits *[]string `json:"failedUnits,omitempty"`
 }
 
 type AssignedCheck struct {
@@ -57,7 +61,13 @@ type CollectionSettings struct {
 	Services   bool `json:"services"`
 	Containers bool `json:"containers"`
 	Packages   bool `json:"packages"`
+	// Reboots, out-of-memory kills, failed units and container deaths. A pointer: Ormo
+	// before 0.9.0 doesn't send it, and then it's on.
+	Events *bool `json:"events,omitempty"`
 }
+
+// EventsOn reports whether events are collected.
+func (s CollectionSettings) EventsOn() bool { return s.Events == nil || *s.Events }
 
 // Until the first reply arrives, behave as before (everything on); ingest drops
 // anything the workspace has turned off.

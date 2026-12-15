@@ -20,6 +20,13 @@ func (e *ingestHTTPError) Error() string {
 	return fmt.Sprintf("ingest returned HTTP %d: %s", e.Status, e.Body)
 }
 
+// isRejectedPayload: Ormo refused this heartbeat's content (400, 413), so sending the
+// same again won't help. Unlike a rejected token (401) or a rate limit (429).
+func isRejectedPayload(err error) bool {
+	var httpErr *ingestHTTPError
+	return errors.As(err, &httpErr) && (httpErr.Status == 400 || httpErr.Status == 413)
+}
+
 func isPermanentHTTPError(err error) bool {
 	var httpErr *ingestHTTPError
 	return errors.As(err, &httpErr) && httpErr.Status >= 400 && httpErr.Status < 500

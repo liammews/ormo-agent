@@ -31,9 +31,10 @@ It runs on **Linux**, **macOS** and **Windows** (amd64 and arm64).
 | Services | Recognised AI and infrastructure processes (Ollama, LM Studio, coding agents, n8n…) grouped by name, with their resource use |
 | Containers | Docker containers: name, image, state, health, CPU, memory, network, ports |
 | Package updates | How many updates are pending, checked every 3 hours with `apt`, `dnf`, `pacman` (`checkupdates`), `apk` or `brew` |
+| Events | Reboots, and whether the machine shut down cleanly first or crashed. On Linux: processes the kernel killed for running out of memory (name and PID, read from the kernel log, or just a count where the agent can't read it) and the names of failed systemd units. Containers that crashed or ran out of memory: name, image and exit code. **Never log lines.** |
 
-Processes, services, containers and package updates can each be turned off for your
-workspace in **Settings → Data collection**.
+Processes, services, containers, package updates and events can each be turned off for
+your workspace in **Settings → Data collection**.
 
 On Windows there's no CPU temperature or package update count yet, and GPUs are NVIDIA
 only. Disks are drive letters, with the system drive (usually `C:`) first.
@@ -168,8 +169,9 @@ The agent gets no view of your files:
   writes `stat -f` numbers for the array and any pools to a tmpfs file
   (`ORMO_DISK_STATS_PATH`).
 - **Docker stats** go through [socket-proxy](https://github.com/wollomatic/socket-proxy),
-  which allows only `GET /containers/json` and `GET /containers/<id>/stats`, only from the
-  agent, on an internal network with no internet access. Inspect (which shows every
+  which allows only `GET /containers/json`, `GET /containers/<id>/stats` and `GET /events`
+  (to see containers crash), only from the agent, on an internal network with no internet
+  access. Inspect (which shows every
   container's environment variables), logs, exec and all writes are refused.
 - **Every container** runs as a non-root user with a read-only filesystem, no
   capabilities, `no-new-privileges` and a memory limit, and every image is pinned by
