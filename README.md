@@ -59,6 +59,28 @@ a command line, where every user on the machine could see it.
 Each token belongs to one machine and can only send that machine's metrics. Reconnecting
 the machine in Ormo revokes the old token straight away.
 
+### Updating
+
+Ormo shows **Update available** in the machine's settings when your server offers a newer
+agent. On the machine, as the user that installed it (with `sudo` if you used `sudo`):
+
+```sh
+ormo-agent update
+```
+
+It asks your Ormo server which release it offers and stops there if you already have it.
+Otherwise it downloads that build, checks its SHA-256 against the one the server pins (the
+same check as the install command), and runs it once to make sure it works here. Then it
+swaps it in, keeping the old one as `ormo-agent.previous`, and restarts the service. If the
+new version doesn't start within 20 seconds, the old one goes back.
+
+You run it; the agent never updates itself because a server told it to. It finds your
+server from the `endpoint` file the running agent keeps next to its token, or from
+`--endpoint`. Agents older than 0.7.0 don't have the command: use the update command Ormo
+shows instead, which keeps the machine's token too.
+
+In Docker, update the container's image instead, as Ormo's **Update** button explains.
+
 ### Verify a release yourself
 
 Every release binary is built by GitHub Actions from a tagged commit, with a checksum and

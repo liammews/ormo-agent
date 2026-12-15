@@ -2,7 +2,7 @@ package main
 
 import "time"
 
-const AgentVersion = "0.6.3"
+const AgentVersion = "0.7.0"
 
 type HeartbeatPayload struct {
 	DeviceID     string         `json:"deviceId"`
@@ -168,4 +168,10 @@ type Config struct {
 	Enrol bool
 	// The token came from -token on the command line, where `ps` shows it.
 	TokenOnCommandLine bool
+	// The endpoint came from -endpoint or ORMO_ENDPOINT rather than the default.
+	EndpointSet bool
+	// `ormo-agent update`: install the release Ormo hands out, then restart the service.
+	Update bool
+	// -version: print the version and exit.
+	Version bool
 }
