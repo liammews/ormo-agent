@@ -166,8 +166,9 @@ It trades some of the isolation above for that:
   group). The agent refuses any Docker call but `GET /containers/json` and
   `GET /containers/<id>/stats` itself; that keeps a bug from ever calling anything else,
   but unlike the proxy it can't stop code running inside the agent.
-- Still a non-root user, a read-only filesystem, no capabilities, `no-new-privileges`
-  and a memory limit.
+- **Unraid's container user, `nobody:users` (99:100)**, so it owns the appdata folder
+  Unraid creates for its token. Still not root, with a read-only filesystem, no
+  capabilities, `no-new-privileges` and a memory limit.
 
 To try it before it's in Community Apps, from a terminal on the server:
 

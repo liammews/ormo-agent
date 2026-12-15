@@ -11,7 +11,7 @@
 &#xD;
 Get an install code from Ormo → Add machine → Unraid, paste it and your Ormo server below, then Apply. The array, every pool and any unassigned disks are found by themselves; hide any you don't want in the machine's settings in Ormo.&#xD;
 &#xD;
-What it can see: /mnt read-only (it only reads disk sizes, never files), the Docker socket (it only lists containers and reads their stats, and refuses any other call), and /etc/os-release. It runs as a non-root user with no capabilities and a read-only filesystem. It's on the host network so its network counters are the server's, not its own.</Overview>
+What it can see: /mnt read-only (it only reads disk sizes, never files), the Docker socket (it only lists containers and reads their stats, and refuses any other call), and /etc/os-release. It runs as Unraid's usual container user (nobody:users), not root, with no capabilities and a read-only filesystem. It's on the host network so its network counters are the server's, not its own.</Overview>
   <Category>Tools:Utilities Status:Beta</Category>
   <Icon>https://raw.githubusercontent.com/liammews/ormo-agent/main/icon.png</Icon>
   <TemplateURL>https://raw.githubusercontent.com/liammews/ormo-agent/main/templates/ormo-agent.xml</TemplateURL>
@@ -19,7 +19,7 @@ What it can see: /mnt read-only (it only reads disk sizes, never files), the Doc
     <WebPage>https://github.com/liammews</WebPage>
   </Maintainer>
   <Requires>An Ormo account, for the install code (Ormo → Add machine → Unraid).</Requires>
-  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=128m --pids-limit=64 --user=65532:65532 --group-add=281</ExtraParams>
+  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=128m --pids-limit=64 --user=99:100 --group-add=281</ExtraParams>
   <Config Name="Install code" Target="ORMO_INSTALL_CODE" Default="" Mode="" Description="From Ormo → Add machine → Unraid. Used once, within 15 minutes, to get this server's own token, which is kept in the agent data folder." Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Ormo server" Target="ORMO_ENDPOINT" Default="" Mode="" Description="The address you use Ormo at, as shown next to the install code, e.g. https://stage.ormo.dev" Type="Variable" Display="always" Required="true" Mask="false"/>
   <Config Name="Machine name" Target="ORMO_NAME" Default="" Mode="" Description="Optional. The name to show in Ormo; the server's name if left empty." Type="Variable" Display="always" Required="false" Mask="false"/>
