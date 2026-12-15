@@ -329,8 +329,12 @@ func readNetDevFile(path string) (uint64, uint64, time.Time, bool) {
 
 func isLoopbackOrVirtual(name string) bool {
 	lower := strings.ToLower(name)
+	// Linux lo, macOS lo0, Windows "Loopback Pseudo-Interface 1". Not every "lo…":
+	// older Windows calls its Ethernet adapter "Local Area Connection".
 	return lower == "lo" ||
-		strings.HasPrefix(lower, "lo") ||
+		strings.HasPrefix(lower, "lo0") ||
+		strings.HasPrefix(lower, "loopback") ||
+		// Linux container veths, and Windows' Hyper-V and WSL switches ("vEthernet (WSL)").
 		strings.HasPrefix(lower, "veth") ||
 		strings.HasPrefix(lower, "docker") ||
 		strings.HasPrefix(lower, "br-")
@@ -394,10 +398,9 @@ func collectDisks(ctx context.Context, totalReadBps, totalWriteBps float64) []Di
 	if fixed, ok := fixedDisks(ctx, totalReadBps, totalWriteBps); ok {
 		return fixed
 	}
-	parts, err := disk.PartitionsWithContext(ctx, false)
-	if err != nil {
-		parts = nil
-	}
+	// Keep what came back even with an error: on Windows the error is a list of
+	// warnings, such as a card reader with no card, alongside the drives that did read.
+	parts, _ := disk.PartitionsWithContext(ctx, false)
 
 	// Include Unraid shfs (/mnt/user) or explicitly configured disk paths that
 	// gopsutil's physical-only partition filter (all=false) excludes.
@@ -459,6 +462,9 @@ func collectDisks(ctx context.Context, totalReadBps, totalWriteBps float64) []Di
 	}
 
 	primaryMount := "/"
+	if runtime.GOOS == "windows" {
+		primaryMount = windowsSystemDrive(os.Getenv)
+	}
 	if explicitPrimary != "" {
 		primaryMount = explicitPrimary
 	} else if hasDarwinDataVol {
@@ -575,10 +581,21 @@ func skipMount(mount, fstype string) bool {
 		return true
 	}
 	switch fstype {
-	case "squashfs", "tmpfs", "devtmpfs", "devfs", "overlay", "rootfs", "proc", "sysfs", "cgroup", "cgroup2", "autofs", "nullfs":
+	case "squashfs", "tmpfs", "devtmpfs", "devfs", "overlay", "rootfs", "proc", "sysfs", "cgroup", "cgroup2", "autofs", "nullfs",
+		// Windows CDs and DVDs.
+		"CDFS", "UDF":
 		return true
 	}
 	return false
+}
+
+// windowsSystemDrive is the drive Windows runs from, as gopsutil names drives ("C:").
+func windowsSystemDrive(getenv func(string) string) string {
+	d := strings.TrimRight(strings.TrimSpace(getenv("SystemDrive")), `\/`)
+	if len(d) == 2 && d[1] == ':' {
+		return strings.ToUpper(d)
+	}
+	return "C:"
 }
 
 // skipDarwinMount drops the volumes macOS mounts for itself or for a moment rather than

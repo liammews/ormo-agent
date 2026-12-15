@@ -3,7 +3,7 @@
 The open-source agent behind [Ormo](https://ormo.dev). It's a small Go binary that reads
 your machine's health and sends it to Ormo every few seconds.
 
-It runs on **Linux** and **macOS** (amd64 and arm64).
+It runs on **Linux**, **macOS** and **Windows** (amd64 and arm64).
 
 ## How it works
 
@@ -35,11 +35,19 @@ It runs on **Linux** and **macOS** (amd64 and arm64).
 Processes, services, containers and package updates can each be turned off for your
 workspace in **Settings → Data collection**.
 
+On Windows there's no CPU temperature or package update count yet, and GPUs are NVIDIA
+only. Disks are drive letters, with the system drive (usually `C:`) first.
+
 ## Install
 
 The easiest way is the one-line command from your Ormo dashboard (**Add machine**). It
 downloads the right binary from this repo's Releases, checks its SHA-256, and registers a
-background service (systemd on Linux, launchd on macOS).
+background service (systemd on Linux, launchd on macOS, a Windows service on Windows,
+installed in `C:\Program Files\Ormo` from an Administrator PowerShell).
+
+The Windows binaries aren't code-signed yet, so Microsoft Defender SmartScreen may warn
+about them if you download one in a browser. The install command downloads it with
+PowerShell and checks its SHA-256, like the Linux and macOS ones.
 
 The installer is [`scripts/install.sh`](scripts/install.sh) if you'd like to read it first.
 
@@ -55,6 +63,7 @@ a command line, where every user on the machine could see it.
 | Linux (user) | `~/.config/ormo-agent/token` |
 | macOS (root) | `/Library/Application Support/ormo-agent/token` |
 | macOS (user) | `~/Library/Application Support/ormo-agent/token` |
+| Windows | `C:\ProgramData\ormo-agent\token` (SYSTEM and Administrators only) |
 
 Each token belongs to one machine and can only send that machine's metrics. Reconnecting
 the machine in Ormo revokes the old token straight away.
@@ -62,7 +71,8 @@ the machine in Ormo revokes the old token straight away.
 ### Updating
 
 Ormo shows **Update available** in the machine's settings when your server offers a newer
-agent. On the machine, as the user that installed it (with `sudo` if you used `sudo`):
+agent. On the machine, as the user that installed it (with `sudo` if you used `sudo`; on
+Windows, in PowerShell opened as Administrator):
 
 ```sh
 ormo-agent update

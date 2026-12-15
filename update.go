@@ -56,7 +56,7 @@ type updater struct {
 	client  *http.Client
 	out     io.Writer
 	exe     string // the binary to replace, symlinks resolved
-	goos    string
+	goos    string // also picks how the binary is swapped: Windows can't replace a running one
 	goarch  string
 	current string
 	// restart restarts the installed service; errNoService if there isn't one.
@@ -71,9 +71,6 @@ var errNoService = errors.New("no ormo-agent service installed")
 
 // runUpdate is `ormo-agent update`.
 func runUpdate(cfg Config) error {
-	if runtime.GOOS == "windows" {
-		return errors.New("updating isn't supported on Windows yet: run the install command from Ormo again")
-	}
 	if inContainer() {
 		return errors.New("this agent runs in a container, which can't replace its own image. " +
 			"Update the container instead: Ormo → Settings → this machine → Update shows how")
@@ -119,6 +116,9 @@ func (u updater) run(endpoint string) error {
 		return nil
 	}
 	name := fmt.Sprintf("ormo-agent-%s-%s", u.goos, u.goarch)
+	if u.goos == "windows" {
+		name += ".exe"
+	}
 	asset, ok := rel.Assets[name]
 	if !ok || asset.URL == "" {
 		return fmt.Errorf("Ormo has no v%s build for %s/%s", rel.Version, u.goos, u.goarch)
@@ -129,7 +129,7 @@ func (u updater) run(endpoint string) error {
 	}
 
 	fmt.Fprintf(u.out, "Downloading ormo-agent v%s...\n", rel.Version)
-	tmp, err := u.download(asset.URL, want, filepath.Dir(u.exe))
+	tmp, err := u.download(asset.URL, want, filepath.Dir(u.exe), u.goos == "windows")
 	if err != nil {
 		return err
 	}
@@ -141,12 +141,10 @@ func (u updater) run(endpoint string) error {
 	}
 
 	prev := u.exe + ".previous"
-	_ = os.Remove(prev)
-	// A hard link keeps the old binary while the new one is renamed over its name, so
-	// there's never a moment with no ormo-agent at the path the service starts.
-	haveBackup := os.Link(u.exe, prev) == nil
-	if err := os.Rename(tmp, u.exe); err != nil {
-		return fmt.Errorf("can't replace %s: %w", u.exe, err)
+	byRename := u.goos == "windows"
+	haveBackup, err := swapIn(u.exe, tmp, prev, byRename)
+	if err != nil {
+		return err
 	}
 
 	restartedAt := time.Now()
@@ -169,13 +167,66 @@ func (u updater) run(endpoint string) error {
 	if !haveBackup {
 		return fmt.Errorf("v%s is installed but %v, and there's no copy of v%s to go back to", rel.Version, err, u.current)
 	}
-	if rerr := os.Rename(prev, u.exe); rerr != nil {
+	if rerr := swapBack(u.exe, prev, byRename); rerr != nil {
 		return fmt.Errorf("v%s is installed but %v, and putting v%s back failed: %v", rel.Version, err, u.current, rerr)
 	}
 	if rerr := u.restart(); rerr != nil && !errors.Is(rerr, errNoService) {
 		return fmt.Errorf("v%s %v; v%s is back in place but didn't restart: %v", rel.Version, err, u.current, rerr)
 	}
 	return fmt.Errorf("v%s %v, so v%s is back in place and running", rel.Version, err, u.current)
+}
+
+// swapIn puts the new binary (tmp) at exe and keeps the old one at prev, reporting
+// whether it did keep it. On an error nothing has changed.
+func swapIn(exe, tmp, prev string, byRename bool) (bool, error) {
+	_ = os.Remove(prev)
+	if !byRename {
+		// A hard link keeps the old binary while the new one is renamed over its name,
+		// so there's never a moment with no ormo-agent at the path the service starts.
+		haveBackup := os.Link(exe, prev) == nil
+		if err := os.Rename(tmp, exe); err != nil {
+			if haveBackup {
+				_ = os.Remove(prev)
+			}
+			return false, fmt.Errorf("can't replace %s: %w", exe, err)
+		}
+		return haveBackup, nil
+	}
+	// Windows won't overwrite a running program's file, but it will rename it.
+	if err := os.Rename(exe, prev); err != nil {
+		return false, fmt.Errorf("can't move %s aside: %w", exe, err)
+	}
+	if err := os.Rename(tmp, exe); err != nil {
+		_ = os.Rename(prev, exe)
+		return false, fmt.Errorf("can't replace %s: %w", exe, err)
+	}
+	return true, nil
+}
+
+// swapBack puts the old binary (prev) back at exe.
+func swapBack(exe, prev string, byRename bool) error {
+	if !byRename {
+		return os.Rename(prev, exe)
+	}
+	failed := exe + ".failed"
+	_ = os.Remove(failed)
+	if err := os.Rename(exe, failed); err != nil {
+		return err
+	}
+	if err := os.Rename(prev, exe); err != nil {
+		_ = os.Rename(failed, exe)
+		return err
+	}
+	_ = os.Remove(failed) // fails while it's still running; the next update clears it
+	return nil
+}
+
+// elevateHint says how to run the command with the rights the agent was installed with.
+func elevateHint(goos string) string {
+	if goos == "windows" {
+		return "Run it in PowerShell opened as Administrator"
+	}
+	return "Run it as the user that installed the agent (with sudo if you installed it with sudo)"
 }
 
 // cameUp waits for the new version to report that it started.
@@ -243,11 +294,16 @@ func (u updater) fetchRelease(endpoint string) (releaseInfo, error) {
 
 // download saves the asset in dir (next to the binary, so the swap is a rename on one
 // filesystem) and returns its path once its SHA-256 matches.
-func (u updater) download(assetURL, wantSHA, dir string) (string, error) {
-	f, err := os.CreateTemp(dir, ".ormo-agent-update-*")
+func (u updater) download(assetURL, wantSHA, dir string, exeSuffix bool) (string, error) {
+	// Windows only runs a program whose name ends in .exe.
+	pattern := ".ormo-agent-update-*"
+	if exeSuffix {
+		pattern += ".exe"
+	}
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
-			return "", fmt.Errorf("can't write to %s. Run this as the user that installed the agent (with sudo if you installed it with sudo)", dir)
+			return "", fmt.Errorf("can't write to %s. %s", dir, elevateHint(u.goos))
 		}
 		return "", fmt.Errorf("can't write to %s: %w", dir, err)
 	}
@@ -323,8 +379,8 @@ func updateEndpoint(cfg Config) (string, error) {
 		return saved, nil
 	}
 	return "", fmt.Errorf("can't tell which Ormo server this agent uses (nothing saved in %s). "+
-		"Run it as the user that installed the agent (with sudo if you used sudo), or pass --endpoint https://your-ormo-server",
-		cfg.StateDir)
+		"%s, or pass --endpoint https://your-ormo-server",
+		cfg.StateDir, elevateHint(runtime.GOOS))
 }
 
 func readSavedEndpoint(stateDir string) string {

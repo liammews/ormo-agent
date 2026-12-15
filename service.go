@@ -143,7 +143,7 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 // serviceConfig is the service the install script sets up: a system service when run
 // as root, otherwise one for this user.
 func serviceConfig(cfg Config) *service.Config {
-	return serviceConfigFor(cfg, os.Geteuid() != 0)
+	return serviceConfigFor(cfg, !isAdmin())
 }
 
 func serviceConfigFor(cfg Config, user bool) *service.Config {
@@ -192,7 +192,7 @@ func serviceStatus(svc service.Service) (service.Status, bool) {
 }
 
 func runService(cfg Config) error {
-	isUserService := os.Geteuid() != 0
+	isUserService := !isAdmin()
 	prog := &agentProgram{cfg: cfg}
 	svc, err := service.New(prog, serviceConfig(cfg))
 	if err != nil {

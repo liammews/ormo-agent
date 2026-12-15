@@ -46,7 +46,8 @@ func (f fakeServer) start(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(releaseInfo{
 				Version: f.version,
 				Assets: map[string]releaseAsset{
-					"ormo-agent-linux-amd64": {URL: srv.URL + "/dl/ormo-agent-linux-amd64", SHA256: sha},
+					"ormo-agent-linux-amd64":       {URL: srv.URL + "/dl/ormo-agent-linux-amd64", SHA256: sha},
+					"ormo-agent-windows-amd64.exe": {URL: srv.URL + "/dl/ormo-agent-linux-amd64", SHA256: sha},
 				},
 			})
 		case "/dl/ormo-agent-linux-amd64":
@@ -334,5 +335,44 @@ func TestStartedMarker(t *testing.T) {
 	}
 	if startedSince(dir, AgentVersion, time.Now().Add(time.Minute)) {
 		t.Fatal("an old marker counted")
+	}
+}
+
+// Windows: the .exe build, swapped by renaming the running binary aside.
+func TestUpdateWindowsSwapsByRename(t *testing.T) {
+	srv := fakeServer{version: "0.9.0", binary: fakeAgent("0.9.0")}.start(t)
+	h := newHarness(t, "0.7.0")
+	h.u.goos = "windows"
+	if err := h.u.run(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if h.installed(t) != string(fakeAgent("0.9.0")) {
+		t.Fatal("not installed")
+	}
+	if prev, err := os.ReadFile(h.exe + ".previous"); err != nil || string(prev) != string(fakeAgent("0.7.0")) {
+		t.Fatalf("backup = %q, %v", prev, err)
+	}
+	if l := h.leftovers(t); len(l) > 0 {
+		t.Fatalf("left behind %v", l)
+	}
+
+	// And back again when the new version doesn't start.
+	h2 := newHarness(t, "0.7.0")
+	h2.u.goos = "windows"
+	h2.u.started = func(version string, _ time.Time) bool { return version != "0.9.0" }
+	if err := h2.u.run(srv.URL); err == nil || !strings.Contains(err.Error(), "back in place") {
+		t.Fatalf("err = %v", err)
+	}
+	if h2.installed(t) != string(fakeAgent("0.7.0")) {
+		t.Fatal("old version wasn't restored")
+	}
+}
+
+func TestWindowsSystemDrive(t *testing.T) {
+	for in, want := range map[string]string{"C:": "C:", "d:": "D:", `E:\`: "E:", "": "C:", "nonsense": "C:"} {
+		got := windowsSystemDrive(func(string) string { return in })
+		if got != want {
+			t.Errorf("windowsSystemDrive(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

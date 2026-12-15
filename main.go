@@ -22,7 +22,7 @@ func main() {
 		if cfg.EndpointSet || readSavedEndpoint(cfg.StateDir) != "" {
 			server = displayServer(cfg.Endpoint)
 		}
-		if notice := installedNotice(installedScopes(cfg), os.Geteuid() == 0, server); notice != "" {
+		if notice := installedNotice(installedScopes(cfg), isAdmin(), server); notice != "" {
 			fmt.Print(notice)
 			return
 		}
