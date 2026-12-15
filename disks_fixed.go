@@ -12,6 +12,10 @@ package main
 //	    filesystems where a folder can't stand in for the whole disk (Unraid's /mnt/user
 //	    reports per-share sizes for folders inside it).
 //
+//	ORMO_DISKS_DIR=/disks
+//	    Host paths mounted below this folder at the same path (see disks_dir.go), for
+//	    single-container installs with no sidecar. Disks below them are found too.
+//
 // The first disk listed is the primary one and gets the read / write rates.
 
 import (
@@ -33,11 +37,18 @@ const maxDiskStatsAge = 2 * time.Minute
 func fixedDisks(ctx context.Context, readBps, writeBps float64) ([]DiskSample, bool) {
 	spec := strings.TrimSpace(os.Getenv("ORMO_DISKS"))
 	statsPath := strings.TrimSpace(os.Getenv("ORMO_DISK_STATS_PATH"))
-	if spec == "" && statsPath == "" {
+	disksDir := strings.TrimSpace(os.Getenv("ORMO_DISKS_DIR"))
+	var dirMounts []string
+	if disksDir != "" {
+		dirMounts = diskCandidates(disksDir, mountsUnder(readMountinfo(), disksDir), readUnraidVersion() != "")
+	}
+	if spec == "" && statsPath == "" && len(dirMounts) == 0 {
 		return nil, false
 	}
 
 	out := make([]DiskSample, 0, 4)
+	var rootDev uint64
+	haveRoot := false
 	for _, item := range strings.Split(spec, ",") {
 		path, label, _ := strings.Cut(strings.TrimSpace(item), "=")
 		if path == "" {
@@ -45,6 +56,9 @@ func fixedDisks(ctx context.Context, readBps, writeBps float64) ([]DiskSample, b
 		}
 		if label == "" {
 			label = path
+		}
+		if label == "/" {
+			rootDev, haveRoot = deviceOf(path)
 		}
 		usage, err := disk.UsageWithContext(ctx, path)
 		if err != nil || usage == nil || usage.Total == 0 {
@@ -59,6 +73,9 @@ func fixedDisks(ctx context.Context, readBps, writeBps float64) ([]DiskSample, b
 	}
 	if statsPath != "" {
 		out = append(out, readDiskStatsFile(statsPath, time.Now())...)
+	}
+	if len(dirMounts) > 0 {
+		out = append(out, mountedDisks(disksDir, dirMounts, rootDev, haveRoot)...)
 	}
 	if len(out) > 0 {
 		out[0].ReadBps = readBps
@@ -96,22 +113,12 @@ func readDiskStatsFile(path string, now time.Time) []DiskSample {
 				ok = false
 			}
 		}
-		bsize, blocks, free, avail := n[0], n[1], n[2], n[3]
-		if !ok || blocks == 0 || free > blocks {
+		if !ok {
 			continue
 		}
-		// Same sums as df and gopsutil: used excludes reserved blocks from both sides.
-		used := (blocks - free) * bsize
-		pct := 0.0
-		if denom := used + avail*bsize; denom > 0 {
-			pct = float64(used) / float64(denom) * 100
+		if d, ok := diskFromStatfs(fields[0], n[0], n[1], n[2], n[3]); ok {
+			out = append(out, d)
 		}
-		out = append(out, DiskSample{
-			Mount:      fields[0],
-			TotalBytes: blocks * bsize,
-			UsedBytes:  used,
-			UsedPct:    clampPct(pct),
-		})
 	}
 	return out
 }

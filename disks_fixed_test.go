@@ -49,3 +49,13 @@ func TestFixedDisksFromProbeFolders(t *testing.T) {
 		t.Error("expected discovery when nothing is configured")
 	}
 }
+
+func TestFixedDisksFromMountedFolders(t *testing.T) {
+	// No mounts under this folder: nothing is configured, so discovery runs.
+	t.Setenv("ORMO_DISKS", "")
+	t.Setenv("ORMO_DISK_STATS_PATH", "")
+	t.Setenv("ORMO_DISKS_DIR", "/ormo-test-nothing-mounted-here")
+	if _, ok := fixedDisks(context.Background(), 0, 0); ok {
+		t.Error("an empty disks folder should leave discovery on")
+	}
+}

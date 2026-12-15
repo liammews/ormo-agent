@@ -94,7 +94,7 @@ func NewDockerCollector() *DockerCollector {
 	return &DockerCollector{
 		baseURL: baseURL,
 		client: &http.Client{
-			Transport: transport,
+			Transport: dockerAllowlist{transport},
 			Timeout:   3 * time.Second,
 		},
 		prev: make(map[string]dockerPrevStat),

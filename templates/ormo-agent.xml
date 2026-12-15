@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>ormo-agent</Name>
+  <Repository>ghcr.io/liammews/ormo-agent:latest</Repository>
+  <Registry>https://github.com/liammews/ormo-agent/pkgs/container/ormo-agent</Registry>
+  <Network>host</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/liammews/ormo-agent/issues</Support>
+  <Project>https://github.com/liammews/ormo-agent</Project>
+  <Overview>Ormo's monitoring agent. It sends this server's CPU, memory, network, disk and container stats to Ormo every few seconds, and runs nothing it's sent: it only ever connects out.&#xD;
+&#xD;
+Get an install code from Ormo → Add machine → Unraid, paste it and your Ormo server below, then Apply. The array, every pool and any unassigned disks are found by themselves; hide any you don't want in the machine's settings in Ormo.&#xD;
+&#xD;
+What it can see: /mnt read-only (it only reads disk sizes, never files), the Docker socket (it only lists containers and reads their stats, and refuses any other call), and /etc/os-release. It runs as a non-root user with no capabilities and a read-only filesystem. It's on the host network so its network counters are the server's, not its own.</Overview>
+  <Category>Tools:Utilities Status:Beta</Category>
+  <Icon>https://raw.githubusercontent.com/liammews/ormo-agent/main/icon.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/liammews/ormo-agent/main/templates/ormo-agent.xml</TemplateURL>
+  <Maintainer>
+    <WebPage>https://github.com/liammews</WebPage>
+  </Maintainer>
+  <Requires>An Ormo account, for the install code (Ormo → Add machine → Unraid).</Requires>
+  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges:true --memory=128m --pids-limit=64 --user=65532:65532 --group-add=281</ExtraParams>
+  <Config Name="Install code" Target="ORMO_INSTALL_CODE" Default="" Mode="" Description="From Ormo → Add machine → Unraid. Used once, within 15 minutes, to get this server's own token, which is kept in the agent data folder." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Ormo server" Target="ORMO_ENDPOINT" Default="" Mode="" Description="The address you use Ormo at, as shown next to the install code, e.g. https://stage.ormo.dev" Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Machine name" Target="ORMO_NAME" Default="" Mode="" Description="Optional. The name to show in Ormo; the server's name if left empty." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Disks" Target="/disks/mnt" Default="/mnt" Mode="ro" Description="Read-only. The agent reports the array (/mnt/user), each pool and any unassigned disks under here, by their path. It reads disk sizes only, never files." Type="Path" Display="always" Required="false" Mask="false">/mnt</Config>
+  <Config Name="Agent data" Target="/data" Default="/mnt/user/appdata/ormo-agent" Mode="rw" Description="Where the agent keeps this server's token. Delete this folder to connect the server again with a new install code." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/ormo-agent</Config>
+  <Config Name="Docker socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="ro" Description="For container stats. The agent only lists running containers and reads their stats, and refuses any other call. It joins the docker group (281) with --group-add in Extra Parameters." Type="Path" Display="advanced" Required="false" Mask="false">/var/run/docker.sock</Config>
+  <Config Name="OS release" Target="/host/etc/os-release" Default="/etc/os-release" Mode="ro" Description="To report the OS version." Type="Path" Display="advanced" Required="true" Mask="false">/etc/os-release</Config>
+  <Config Name="Unraid version" Target="/host/etc/unraid-version" Default="/etc/unraid-version" Mode="ro" Description="To report the Unraid version." Type="Path" Display="advanced" Required="true" Mask="false">/etc/unraid-version</Config>
+</Container>
