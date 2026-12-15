@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -43,6 +44,11 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 
 	log.Printf("ormo-agent %s starting (device=%s endpoint=%s interval=%s)",
 		AgentVersion, p.cfg.DeviceID, p.cfg.Endpoint, p.cfg.Interval)
+	// For `ormo-agent update`, which is run by hand and doesn't know the server.
+	saveEndpoint(p.cfg.StateDir, p.cfg.Endpoint)
+	if !p.cfg.Once {
+		markStarted(p.cfg.StateDir)
+	}
 
 	// Short warm-up so the first CPU percent delta is meaningful.
 	select {
@@ -131,15 +137,15 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	}
 }
 
-func runService(cfg Config) error {
-	isUserService := os.Geteuid() != 0
-
+// serviceConfig is the service the install script sets up: a system service when run
+// as root, otherwise one for this user.
+func serviceConfig(cfg Config) *service.Config {
 	svcCfg := &service.Config{
 		Name:        "ormo-agent",
 		DisplayName: "Ormo Monitor Agent",
 		Description: "Lightweight telemetry agent for ormo-monitor.",
 		Option: service.KeyValue{
-			"UserService": isUserService,
+			"UserService": os.Geteuid() != 0,
 			"KeepAlive":   true,
 			"RunAtLoad":   true,
 		},
@@ -147,9 +153,25 @@ func runService(cfg Config) error {
 	// Never the token: service definitions are world-readable, and so are a running
 	// process's arguments. The service reads it from <state-dir>/token instead.
 	svcCfg.Arguments = serviceArguments(cfg)
+	return svcCfg
+}
 
+// newAgentService is the installed service, for `ormo-agent update` to restart.
+func newAgentService(cfg Config) (service.Service, error) {
+	return service.New(&agentProgram{cfg: cfg}, serviceConfig(cfg))
+}
+
+func restartService(svc service.Service) error {
+	if _, err := svc.Status(); errors.Is(err, service.ErrNotInstalled) {
+		return errNoService
+	}
+	return svc.Restart()
+}
+
+func runService(cfg Config) error {
+	isUserService := os.Geteuid() != 0
 	prog := &agentProgram{cfg: cfg}
-	svc, err := service.New(prog, svcCfg)
+	svc, err := service.New(prog, serviceConfig(cfg))
 	if err != nil {
 		return err
 	}
@@ -161,6 +183,7 @@ func runService(cfg Config) error {
 			return err
 		}
 		log.Printf("token saved in %s (readable by this user only)", tokenPath(cfg.StateDir))
+		saveEndpoint(cfg.StateDir, cfg.Endpoint)
 	}
 
 	if cfg.ServiceAction != "" {

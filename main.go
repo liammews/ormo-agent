@@ -14,11 +14,21 @@ func main() {
 	}
 
 	switch {
+	case cfg.Version:
+		fmt.Printf("ormo-agent %s\n", AgentVersion)
+		return
+	case cfg.Update:
+		if err := runUpdate(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "ormo-agent update: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	case cfg.Enrol:
 		// --no-service installs: enrol now, then the agent runs from the saved token.
 		if err := enrolForInstall(&cfg, nil); err != nil {
 			log.Fatalf("ormo-agent: %v", err)
 		}
+		saveEndpoint(cfg.StateDir, cfg.Endpoint)
 		exe, _ := os.Executable()
 		fmt.Printf("Enrolled. The token is saved in %s (readable by this user only).\n", tokenPath(cfg.StateDir))
 		fmt.Printf("Start the agent with:\n  %q -endpoint %q -state-dir %q\n", exe, cfg.Endpoint, cfg.StateDir)

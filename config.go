@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"flag"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -67,10 +68,27 @@ func loadConfig() Config {
 	flag.StringVar(&cfg.StateDir, "state-dir", envOr("ORMO_STATE_DIR", defaultStateDir()), "Directory for the saved token and device ID")
 	flag.BoolVar(&cfg.Enrol, "enrol", false, "Redeem the install code, save the token in -state-dir, then exit")
 	flag.StringVar(&cfg.Name, "name", envOr("ORMO_NAME", ""), "Machine name to enrol with (defaults to the hostname)")
-	flag.Parse()
+	flag.BoolVar(&cfg.Version, "version", false, "Print the version and exit")
+	flag.Usage = usage
+	// `ormo-agent update [flags]`: the one subcommand.
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "update" {
+		cfg.Update = true
+		args = args[1:]
+	}
+	_ = flag.CommandLine.Parse(args) // ExitOnError: a bad flag exits here
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "ormo-agent: unexpected argument %q\n", flag.Arg(0))
+		flag.Usage()
+		os.Exit(2)
+	}
+	cfg.EndpointSet = envOr("ORMO_ENDPOINT", "") != ""
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "token" {
+		switch f.Name {
+		case "token":
 			cfg.TokenOnCommandLine = true
+		case "endpoint":
+			cfg.EndpointSet = true
 		}
 	})
 
@@ -82,7 +100,8 @@ func loadConfig() Config {
 	if cfg.TopProcesses > 25 {
 		cfg.TopProcesses = 25
 	}
-	if strings.TrimSpace(cfg.DeviceID) == "" {
+	// update and -version don't report anything, so they leave the state dir alone.
+	if strings.TrimSpace(cfg.DeviceID) == "" && !cfg.Update && !cfg.Version {
 		cfg.DeviceID = stableDeviceID(cfg.StateDir)
 	}
 
@@ -154,6 +173,12 @@ func normalizeEndpoint(raw string) string {
 		return u.String()
 	}
 	return raw
+}
+
+func usage() {
+	out := flag.CommandLine.Output()
+	fmt.Fprintf(out, "Usage:\n  ormo-agent [flags]          run the agent\n  ormo-agent update [flags]   update to the release your Ormo server offers, then restart the service\n\nFlags:\n")
+	flag.PrintDefaults()
 }
 
 func envOr(key, fallback string) string {
