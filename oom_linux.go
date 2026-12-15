@@ -4,12 +4,9 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -27,31 +24,37 @@ type kmsgState struct {
 // the kernel log where it can (root, and not in a locked-down container), which names
 // the process; otherwise it watches the kernel's count of kills, which any user can
 // read, and reports "a process".
+//
+// The kernel log is read through a raw file descriptor, never an *os.File: Go hands a
+// character device to its poller, and a poller read waits for the next kernel message
+// instead of returning EAGAIN at the end of the log, which hung 0.9.0 and 0.9.1 for
+// good wherever /dev/kmsg is readable (root on a host).
 type OOMWatcher struct {
 	stateDir string
 	bootID   string
-	kmsg     *os.File
-	lastSeq  uint64
-	saved    time.Time
+	// The kernel log, non-blocking; -1 when it isn't being read.
+	kmsg    int
+	lastSeq uint64
+	saved   time.Time
 	// Fallback: the count at the last look.
 	counter    uint64
 	counterSet bool
 }
 
 func NewOOMWatcher(stateDir string) *OOMWatcher {
-	w := &OOMWatcher{stateDir: stateDir, bootID: currentBootID()}
-	f, err := os.OpenFile("/dev/kmsg", os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	w := &OOMWatcher{stateDir: stateDir, bootID: currentBootID(), kmsg: -1}
+	fd, err := unix.Open("/dev/kmsg", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return w
 	}
-	w.kmsg = f
+	w.kmsg = fd
 	prev, known := w.readState()
 	switch {
 	case !known:
 		// First run: kills from before the agent was installed aren't news.
-		if _, err := f.Seek(0, io.SeekEnd); err != nil {
-			f.Close()
-			w.kmsg = nil
+		if _, err := unix.Seek(fd, 0, unix.SEEK_END); err != nil {
+			unix.Close(fd)
+			w.kmsg = -1
 		}
 	case prev.BootID == w.bootID:
 		w.lastSeq = prev.Seq // Same boot: carry on after the last record read.
@@ -83,7 +86,7 @@ func (w *OOMWatcher) saveState(now time.Time) {
 
 // Poll returns the kills since the last call.
 func (w *OOMWatcher) Poll(now time.Time) []MachineEvent {
-	if w.kmsg != nil {
+	if w.kmsg >= 0 {
 		return w.pollKmsg(now)
 	}
 	return w.pollCounter(now)
@@ -97,11 +100,11 @@ func (w *OOMWatcher) pollKmsg(now time.Time) []MachineEvent {
 	buf := make([]byte, 8192)
 	advanced := false
 	for i := 0; i < 10000; i++ {
-		n, err := w.kmsg.Read(buf)
-		if err != nil {
-			if errors.Is(err, syscall.EPIPE) {
-				continue // Records we hadn't read were overwritten; read on.
-			}
+		n, err := unix.Read(w.kmsg, buf)
+		if err == unix.EPIPE || err == unix.EINTR {
+			continue // EPIPE: records we hadn't read were overwritten; read on.
+		}
+		if err != nil || n <= 0 {
 			break // EAGAIN: nothing more for now.
 		}
 		rec, ok := parseKmsgRecord(string(buf[:n]))
@@ -161,9 +164,9 @@ func (w *OOMWatcher) pollCounter(now time.Time) []MachineEvent {
 
 // Close releases the kernel log and saves the position.
 func (w *OOMWatcher) Close() {
-	if w.kmsg != nil {
+	if w.kmsg >= 0 {
 		w.saveState(time.Now())
-		w.kmsg.Close()
-		w.kmsg = nil
+		unix.Close(w.kmsg)
+		w.kmsg = -1
 	}
 }
