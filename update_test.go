@@ -83,7 +83,7 @@ func newHarness(t *testing.T, current string) *harness {
 		goarch:  "amd64",
 		current: current,
 		restart: func() error { h.restarts++; return nil },
-		started: func(string, time.Time) bool { return true },
+		healthy: func(string, time.Time) bool { return true },
 		wait:    50 * time.Millisecond,
 	}
 	return h
@@ -197,7 +197,20 @@ func TestUpdateRollsBack(t *testing.T) {
 			}
 		},
 		"new version never starts": func(h *harness) {
-			h.u.started = func(version string, _ time.Time) bool { return version != "0.9.0" }
+			h.u.healthy = func(version string, _ time.Time) bool { return version != "0.9.0" }
+		},
+		// 0.9.1 on a root Linux host: the service came up and said it started, then hung
+		// before its first heartbeat. Starting isn't enough to keep it.
+		"new version starts but never delivers a heartbeat": func(h *harness) {
+			stateDir := t.TempDir()
+			h.u.healthy = func(version string, since time.Time) bool {
+				return markedSince(stateDir, deliveredFileName, version, since)
+			}
+			h.u.restart = func() error {
+				h.restarts++
+				markVersion(stateDir, startedFileName)
+				return nil
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -321,20 +334,26 @@ func TestSavedEndpoint(t *testing.T) {
 }
 
 func TestStartedMarker(t *testing.T) {
-	dir := t.TempDir()
-	before := time.Now()
-	if startedSince(dir, AgentVersion, before) {
-		t.Fatal("started with no marker")
-	}
-	markStarted(dir)
-	if !startedSince(dir, AgentVersion, before) {
-		t.Fatal("marker not seen")
-	}
-	if startedSince(dir, "9.9.9", before) {
-		t.Fatal("wrong version accepted")
-	}
-	if startedSince(dir, AgentVersion, time.Now().Add(time.Minute)) {
-		t.Fatal("an old marker counted")
+	for _, name := range []string{startedFileName, deliveredFileName} {
+		dir := t.TempDir()
+		before := time.Now()
+		if markedSince(dir, name, AgentVersion, before) {
+			t.Fatalf("%s: marked with no file", name)
+		}
+		if name == startedFileName {
+			markStarted(dir)
+		} else {
+			markDelivered(dir)
+		}
+		if !markedSince(dir, name, AgentVersion, before) {
+			t.Fatalf("%s: marker not seen", name)
+		}
+		if markedSince(dir, name, "9.9.9", before) {
+			t.Fatalf("%s: wrong version accepted", name)
+		}
+		if markedSince(dir, name, AgentVersion, time.Now().Add(time.Minute)) {
+			t.Fatalf("%s: an old marker counted", name)
+		}
 	}
 }
 
@@ -359,7 +378,7 @@ func TestUpdateWindowsSwapsByRename(t *testing.T) {
 	// And back again when the new version doesn't start.
 	h2 := newHarness(t, "0.7.0")
 	h2.u.goos = "windows"
-	h2.u.started = func(version string, _ time.Time) bool { return version != "0.9.0" }
+	h2.u.healthy = func(version string, _ time.Time) bool { return version != "0.9.0" }
 	if err := h2.u.run(srv.URL); err == nil || !strings.Contains(err.Error(), "back in place") {
 		t.Fatalf("err = %v", err)
 	}

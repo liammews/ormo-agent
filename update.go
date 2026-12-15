@@ -33,6 +33,10 @@ const (
 	// service starts. Every version has to keep writing it: it's how an update knows
 	// the new version came up.
 	startedFileName = "started"
+	// deliveredFileName holds the version of the agent that last delivered its first
+	// heartbeat since starting. An update counts the new version as working only once
+	// this names it: a process that starts and then hangs is no better than none.
+	deliveredFileName = "delivered"
 	// Far bigger than the agent (about 10 MB), so a broken server can't fill the disk.
 	maxBinaryBytes = 200 << 20
 )
@@ -61,9 +65,10 @@ type updater struct {
 	current string
 	// restart restarts the installed service; errNoService if there isn't one.
 	restart func() error
-	// started reports whether the given version has started since the time given.
-	started func(version string, since time.Time) bool
-	// wait is how long the new version has to start.
+	// healthy reports whether the given version has delivered a heartbeat since the
+	// time given.
+	healthy func(version string, since time.Time) bool
+	// wait is how long the new version has to deliver its first heartbeat.
 	wait time.Duration
 }
 
@@ -99,10 +104,10 @@ func runUpdate(cfg Config) error {
 		goarch:  runtime.GOARCH,
 		current: AgentVersion,
 		restart: func() error { return restartService(svc) },
-		started: func(version string, since time.Time) bool {
-			return startedSince(cfg.StateDir, version, since)
+		healthy: func(version string, since time.Time) bool {
+			return markedSince(cfg.StateDir, deliveredFileName, version, since)
 		},
-		wait: 20 * time.Second,
+		wait: 60 * time.Second,
 	}
 	return u.run(endpoint)
 }
@@ -149,6 +154,7 @@ func (u updater) run(endpoint string) error {
 	}
 
 	restartedAt := time.Now()
+	fmt.Fprintf(u.out, "Restarting the service and waiting for v%s to deliver a heartbeat...\n", rel.Version)
 	err = u.restart()
 	switch {
 	case errors.Is(err, errNoService):
@@ -161,7 +167,7 @@ func (u updater) run(endpoint string) error {
 		return nil
 	}
 	if err == nil {
-		err = fmt.Errorf("didn't start within %s", u.wait)
+		err = fmt.Errorf("didn't deliver a heartbeat within %s", u.wait)
 	} else {
 		err = fmt.Errorf("couldn't be restarted (%v)", err)
 	}
@@ -230,11 +236,11 @@ func elevateHint(goos string) string {
 	return "Run it as the user that installed the agent (with sudo if you installed it with sudo)"
 }
 
-// cameUp waits for the new version to report that it started.
+// cameUp waits for the new version to deliver a heartbeat.
 func (u updater) cameUp(version string, since time.Time) bool {
 	deadline := time.Now().Add(u.wait)
 	for {
-		if u.started(version, since) {
+		if u.healthy(version, since) {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -244,13 +250,19 @@ func (u updater) cameUp(version string, since time.Time) bool {
 	}
 }
 
-// markStarted records that this version started, for an update waiting on it.
+// markStarted records that this version started. Updaters before 0.9.2 wait on it.
 // Best effort, like saveEndpoint.
-func markStarted(stateDir string) {
+func markStarted(stateDir string) { markVersion(stateDir, startedFileName) }
+
+// markDelivered records that this version delivered a heartbeat, for an update
+// waiting on it.
+func markDelivered(stateDir string) { markVersion(stateDir, deliveredFileName) }
+
+func markVersion(stateDir, name string) {
 	if stateDir == "" {
 		return
 	}
-	path := filepath.Join(stateDir, startedFileName)
+	path := filepath.Join(stateDir, name)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(AgentVersion+"\n"), 0o600); err != nil {
 		return
@@ -260,8 +272,9 @@ func markStarted(stateDir string) {
 	}
 }
 
-func startedSince(stateDir, version string, since time.Time) bool {
-	path := filepath.Join(stateDir, startedFileName)
+// markedSince reports whether the named file was written for version since the time given.
+func markedSince(stateDir, name, version string, since time.Time) bool {
+	path := filepath.Join(stateDir, name)
 	info, err := os.Stat(path)
 	if err != nil || info.ModTime().Before(since.Add(-time.Second)) {
 		return false

@@ -52,13 +52,29 @@ func (p *agentProgram) Shutdown(_ service.Service) error {
 	return p.stop()
 }
 
+// How long a stop waits for the heartbeat loop to finish before the process exits
+// anyway. Well inside systemd's 90 seconds, so a stop is never a SIGKILL.
+var stopTimeout = 10 * time.Second
+
 func (p *agentProgram) stop() error {
 	if p.cancel != nil {
 		p.cancel()
 	}
-	p.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		p.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(stopTimeout):
+		log.Printf("ormo-agent: still busy %s after being told to stop; stopping anyway", stopTimeout)
+	}
 	return nil
 }
+
+// isInteractive reports whether someone started the agent in a terminal; tests swap it.
+var isInteractive = inTerminal
 
 func (p *agentProgram) runLoop(ctx context.Context) {
 	collector := NewCollector(p.cfg)
@@ -70,8 +86,9 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	// the service records these: a copy run in a terminal shares its state dir, and
 	// mustn't swap the service's server for its own.
 	events := &EventQueue{}
-	var oom *OOMWatcher
-	if !p.cfg.Once && !inTerminal() {
+	var oom oomPoller
+	asService := !p.cfg.Once && !isInteractive()
+	if asService {
 		saveEndpoint(p.cfg.StateDir, p.cfg.Endpoint)
 		markStarted(p.cfg.StateDir)
 		// Events need the state dir to themselves: a copy run in a terminal would
@@ -80,10 +97,21 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		if reboot := p.boot.Start(time.Now()); reboot != nil {
 			events.Add(*reboot)
 		}
-		oom = NewOOMWatcher(p.cfg.StateDir)
-		defer oom.Close()
+		oom = newOOMPoller(p.cfg.StateDir)
 	}
 	units := NewUnitWatcher()
+	// The event sources run beside the heartbeat, never in it: 0.9.0 and 0.9.1 read the
+	// kernel log inline and hung before the first heartbeat on root Linux hosts.
+	eventsCtx, stopEvents := context.WithCancel(ctx)
+	machine := newMachineEvents(events, oom, collector.ContainerDeaths, units.Failed)
+	go machine.Run(eventsCtx)
+	defer func() {
+		stopEvents()
+		select {
+		case <-machine.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}()
 
 	// Short warm-up so the first CPU percent delta is meaningful.
 	select {
@@ -104,6 +132,7 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	codeTried := false
 	sendOnce := func() {
 		collector.SetCollection(settings)
+		machine.SetCollection(settings)
 		packages.Tick(ctx, settings.Packages)
 		payload := collector.Collect(ctx)
 		payload.Packages = packages.Take()
@@ -115,14 +144,11 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 			p.boot.Tick(now)
 		}
 		if settings.EventsOn() {
-			if oom != nil {
-				events.Add(oom.Poll(now)...)
-			}
-			if settings.Containers {
-				events.Add(collector.ContainerDeaths(ctx, now)...)
+			if !firstDelivered {
+				machine.WaitFirstPoll(ctx, 2*time.Second)
 			}
 			payload.Events = events.Peek(maxEventsPerHeartbeat)
-			payload.FailedUnits = units.Failed(ctx, now)
+			payload.FailedUnits = machine.FailedUnits()
 		} else {
 			events.Clear()
 		}
@@ -168,6 +194,9 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 			log.Printf("heartbeat send error: %v", err)
 		} else if !firstDelivered {
 			firstDelivered = true
+			if asService {
+				markDelivered(p.cfg.StateDir)
+			}
 			log.Printf("first heartbeat delivered ok (device=%s containers=%d disks=%d)",
 				payload.DeviceID, len(payload.Containers), len(payload.Disks))
 		}
