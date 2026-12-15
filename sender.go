@@ -41,6 +41,9 @@ func NewSender(cfg Config) *Sender {
 	}
 }
 
+// SetToken switches to a new token, after enrolling again.
+func (s *Sender) SetToken(token string) { s.token = token }
+
 type HeartbeatReply struct {
 	IntervalSec int                 `json:"intervalSec"`
 	Collect     *CollectionSettings `json:"collect"`

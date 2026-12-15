@@ -60,6 +60,7 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	var ticker *time.Ticker
 
 	firstDelivered := false
+	codeTried := false
 	sendOnce := func() {
 		collector.SetCollection(settings)
 		packages.Tick(ctx, settings.Packages)
@@ -85,6 +86,17 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 					ticker.Reset(currentInterval)
 				}
 				log.Printf("heartbeat interval adjusted to %s by server", currentInterval)
+			}
+		}
+		if err != nil && !codeTried {
+			if tried, enrolErr := reenrolIfRejected(&p.cfg, nil, err); tried {
+				codeTried = true
+				if enrolErr != nil {
+					log.Printf("token rejected, and the install code didn't work either: %v", enrolErr)
+				} else {
+					sender.SetToken(p.cfg.Token)
+					log.Printf("token rejected; enrolled again with the install code")
+				}
 			}
 		}
 		if err != nil {

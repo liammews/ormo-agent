@@ -14,11 +14,14 @@ const (
 // mountedDisks reports each candidate by its host path, skipping folders in RAM,
 // folders on the root disk (rootDev, when known), repeats of a filesystem already
 // reported, and mounts inside a disk already reported.
-func mountedDisks(dir string, points []string, rootDev uint64, haveRoot bool) []DiskSample {
+// Each disk carries its filesystem type, like a native agent's, which also tells Ormo
+// it found its disks itself (a compose install's sidecar disks have none).
+func mountedDisks(dir string, mounts []mountEntry, rootDev uint64, haveRoot bool) []DiskSample {
 	seen := map[uint64]bool{}
 	var reported []string
 	var out []DiskSample
-	for _, point := range points {
+	for _, m := range mounts {
+		point := m.point
 		if insideAny(point, reported) {
 			continue
 		}
@@ -42,6 +45,7 @@ func mountedDisks(dir string, points []string, rootDev uint64, haveRoot bool) []
 			bsize = uint64(fs.Frsize)
 		}
 		if d, ok := diskFromStatfs(diskLabel(dir, point), bsize, fs.Blocks, fs.Bfree, fs.Bavail); ok {
+			d.FSType = m.fstype
 			out = append(out, d)
 			reported = append(reported, point)
 		}

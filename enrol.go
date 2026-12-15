@@ -64,6 +64,23 @@ func ensureToken(cfg *Config, client *http.Client) error {
 	return enrol(cfg, client)
 }
 
+// reenrolIfRejected handles a heartbeat the server refused with 401: the saved token was
+// rotated, or the machine was removed in Ormo. If the environment has an install code
+// (a container), it redeems that code for a new token, so reconnecting a container is
+// just pasting a new code into its settings, with no need to delete the saved token.
+// It reports whether it tried; the caller tries once per start, since a code that's
+// already been used won't work a second time.
+func reenrolIfRejected(cfg *Config, client *http.Client, sendErr error) (bool, error) {
+	var httpErr *ingestHTTPError
+	if !errors.As(sendErr, &httpErr) || httpErr.Status != http.StatusUnauthorized {
+		return false, nil
+	}
+	if strings.TrimSpace(cfg.InstallCode) == "" {
+		return false, nil
+	}
+	return true, enrol(cfg, client)
+}
+
 // enrolForInstall gets the token a service install will run with and saves it in the
 // state dir. Here a new install code (or token) wins over a saved one: reinstalling
 // with a fresh code is how a machine's token is rotated.

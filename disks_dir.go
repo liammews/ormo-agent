@@ -76,10 +76,10 @@ func mountsUnder(mountinfo, dir string) []mountEntry {
 	return out
 }
 
-// diskCandidates returns the mount points worth a statfs, Unraid's array first (it gets
-// the read / write rates), then by path, so a pool comes before the datasets inside it.
-func diskCandidates(dir string, mounts []mountEntry, unraid bool) []string {
-	var out []string
+// diskCandidates returns the mounts worth a statfs, Unraid's array first (it gets the
+// read / write rates), then by path, so a pool comes before the datasets inside it.
+func diskCandidates(dir string, mounts []mountEntry, unraid bool) []mountEntry {
+	var out []mountEntry
 	for _, m := range mounts {
 		label := diskLabel(dir, m.point)
 		if notDiskFSTypes[m.fstype] || strings.Contains(label, "/.") {
@@ -88,10 +88,10 @@ func diskCandidates(dir string, mounts []mountEntry, unraid bool) []string {
 		if unraid && unraidArrayPart.MatchString(label) {
 			continue
 		}
-		out = append(out, m.point)
+		out = append(out, m)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		a, b := diskLabel(dir, out[i]), diskLabel(dir, out[j])
+		a, b := diskLabel(dir, out[i].point), diskLabel(dir, out[j].point)
 		if (a == "/mnt/user") != (b == "/mnt/user") {
 			return a == "/mnt/user"
 		}

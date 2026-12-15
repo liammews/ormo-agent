@@ -38,7 +38,7 @@ func fixedDisks(ctx context.Context, readBps, writeBps float64) ([]DiskSample, b
 	spec := strings.TrimSpace(os.Getenv("ORMO_DISKS"))
 	statsPath := strings.TrimSpace(os.Getenv("ORMO_DISK_STATS_PATH"))
 	disksDir := strings.TrimSpace(os.Getenv("ORMO_DISKS_DIR"))
-	var dirMounts []string
+	var dirMounts []mountEntry
 	if disksDir != "" {
 		dirMounts = diskCandidates(disksDir, mountsUnder(readMountinfo(), disksDir), readUnraidVersion() != "")
 	}
