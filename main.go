@@ -17,7 +17,7 @@ func main() {
 
 	// `ormo-agent` typed on its own where the service is installed: explain, rather than
 	// start a second copy alongside it.
-	if len(os.Args) == 1 && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+	if len(os.Args) == 1 && inTerminal() {
 		server := ""
 		if cfg.EndpointSet || readSavedEndpoint(cfg.StateDir) != "" {
 			server = displayServer(cfg.Endpoint)
@@ -58,4 +58,10 @@ func main() {
 	if err := runService(cfg); err != nil {
 		log.Fatalf("ormo-agent failed: %v", err)
 	}
+}
+
+// inTerminal: someone typed the command (its output may be piped). A service's stdin
+// and stdout are never a terminal: systemd and launchd give it /dev/null and a log.
+func inTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) || term.IsTerminal(int(os.Stdout.Fd()))
 }

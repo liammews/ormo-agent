@@ -45,9 +45,11 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 
 	log.Printf("ormo-agent %s starting (device=%s endpoint=%s interval=%s)",
 		AgentVersion, p.cfg.DeviceID, p.cfg.Endpoint, p.cfg.Interval)
-	// For `ormo-agent update`, which is run by hand and doesn't know the server.
-	saveEndpoint(p.cfg.StateDir, p.cfg.Endpoint)
-	if !p.cfg.Once {
+	// For `ormo-agent update`, which is run by hand and doesn't know the server. Only
+	// the service records these: a copy run in a terminal shares its state dir, and
+	// mustn't swap the service's server for its own.
+	if !p.cfg.Once && !inTerminal() {
+		saveEndpoint(p.cfg.StateDir, p.cfg.Endpoint)
 		markStarted(p.cfg.StateDir)
 	}
 
