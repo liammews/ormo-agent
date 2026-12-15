@@ -210,9 +210,13 @@ ORMO_INSTALL_CODE=oic_... ormo-agent --endpoint https://ingest.ormo.dev/v1/inges
 ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest
 ```
 
+Typed on its own in a terminal where the agent is already installed as a service,
+`ormo-agent` doesn't start a second copy: it says the service is there, whether it's
+running, and how to update it. Give it any flag to run a copy anyway.
+
 | Flag | Env var | Default | |
 | --- | --- | --- | --- |
-| `--endpoint` | `ORMO_ENDPOINT` | `http://localhost:4000/v1/ingest` | Ingest URL, or just the server's address (`https://ormo.example` means `https://ormo.example/v1/ingest`) |
+| `--endpoint` | `ORMO_ENDPOINT` | the installed agent's server, else `http://localhost:4000/v1/ingest` | Ingest URL, or just the server's address (`https://ormo.example` means `https://ormo.example/v1/ingest`) |
 | | `ORMO_TOKEN` | | This machine's token, if you're not using an install code. (`--token` still works but shows the token in `ps`.) |
 | `--interval` | `ORMO_INTERVAL` | `5s` | How often to send a heartbeat (minimum 5s) |
 | `--top-procs` | `ORMO_TOP_PROCS` | `8` | How many top processes to report (0–25) |
