@@ -5,6 +5,7 @@ package main
 // where other users could see it (plists, systemd units and `ps` are world-readable).
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,7 +53,7 @@ func stateDirFor(goos string, root bool, getenv func(string) string) string {
 }
 
 // prepareStateDir creates the directory (if needed), makes it private to the agent's
-// user, and checks a file can be written there.
+// user when it's the agent's to change, and checks a file can be written there.
 func prepareStateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("can't create state dir %s: %w", dir, err)
@@ -63,7 +64,11 @@ func prepareStateDir(dir string) error {
 			"/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F").CombinedOutput(); err != nil {
 			return fmt.Errorf("can't restrict access to %s: %v: %s", dir, err, out)
 		}
-	} else if err := os.Chmod(dir, 0o700); err != nil {
+	} else if err := os.Chmod(dir, 0o700); err != nil && !errors.Is(err, os.ErrPermission) {
+		// Not allowed means the folder belongs to another user, such as the appdata
+		// folder Unraid creates for a container (nobody:users, 0777). Carry on: the
+		// token and device ID files are created 0600 by the agent's own user, so they
+		// stay private either way.
 		return fmt.Errorf("can't restrict access to %s: %w", dir, err)
 	}
 	probe := filepath.Join(dir, ".write-test")
