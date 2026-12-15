@@ -85,6 +85,11 @@ same check as the install command), and runs it once to make sure it works here.
 swaps it in, keeping the old one as `ormo-agent.previous`, and restarts the service. If the
 new version doesn't start within 20 seconds, the old one goes back.
 
+On Linux, an install just for your user made by an earlier agent has a systemd unit that
+doesn't start at login or boot (it's wanted by `multi-user.target`, which a user's services
+never reach). `ormo-agent update` fixes it first, even when there's nothing to update,
+without restarting the agent.
+
 You run it; the agent never updates itself because a server told it to. It finds your
 server from the `endpoint` file the running agent keeps next to its token, or from
 `--endpoint`. Agents older than 0.7.0 don't have the command: use the update command Ormo

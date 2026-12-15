@@ -129,3 +129,21 @@ echo "==> Registering background service..."
 "$TARGET" -endpoint "$ENDPOINT" -interval "$INTERVAL" --service install
 "$TARGET" --service start
 echo "==> ormo-agent installed and running in the background!"
+
+# Installed just for this user. systemd only runs a user's services while they have a
+# session, so try to turn on lingering; many systems only let root do that.
+if [ "$(id -u)" -ne 0 ] && [ -d /run/systemd/system ] && command -v loginctl >/dev/null 2>&1; then
+  ME="$(id -un)"
+  LINGER="$(loginctl show-user "$ME" -p Linger --value 2>/dev/null || true)"
+  if [ "$LINGER" != "yes" ] && loginctl enable-linger "$ME" >/dev/null 2>&1; then
+    LINGER="yes"
+    echo "==> Turned on lingering for ${ME}, so the agent starts at boot and keeps running after you log out"
+  fi
+  if [ "$LINGER" = "yes" ]; then
+    echo "Installed just for ${ME}. To run it always-on whoever is logged in, install it for the whole machine: run this installer again with sudo."
+  else
+    echo "Note: the agent is installed just for ${ME}, so it only runs while you're logged in. It stops when you log out and doesn't start at boot." >&2
+    echo "To keep it running, run: sudo loginctl enable-linger ${ME}" >&2
+    echo "Or, to run it always-on, install it for the whole machine: run this installer again with sudo." >&2
+  fi
+fi
