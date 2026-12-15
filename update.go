@@ -90,6 +90,7 @@ func runUpdate(cfg Config) error {
 	if err != nil {
 		return err
 	}
+	reportUnitRepair(svc)
 	u := updater{
 		client:  &http.Client{Timeout: 5 * time.Minute},
 		out:     os.Stdout,

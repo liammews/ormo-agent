@@ -209,6 +209,9 @@ func serviceConfigFor(cfg Config, user bool) *service.Config {
 			"RunAtLoad":   true,
 		},
 	}
+	if user && runtime.GOOS == "linux" {
+		svcCfg.Option["SystemdScript"] = userSystemdUnit
+	}
 	// Never the token: service definitions are world-readable, and so are a running
 	// process's arguments. The service reads it from <state-dir>/token instead.
 	svcCfg.Arguments = serviceArguments(cfg)
@@ -259,6 +262,10 @@ func runService(cfg Config) error {
 		}
 		log.Printf("token saved in %s (readable by this user only)", tokenPath(cfg.StateDir))
 		saveEndpoint(cfg.StateDir, cfg.Endpoint)
+	}
+
+	if cfg.ServiceAction == "restart" && isUserService {
+		reportUnitRepair(svc)
 	}
 
 	if cfg.ServiceAction != "" {
