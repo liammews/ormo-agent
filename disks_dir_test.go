@@ -30,7 +30,10 @@ const unraidMountinfo = `1218 1100 0:345 / / rw,relatime - overlay overlay rw
 `
 
 func TestDiskCandidatesUnraid(t *testing.T) {
-	got := diskCandidates("/disks/", mountsUnder(unraidMountinfo, "/disks"), true)
+	var got []string
+	for _, m := range diskCandidates("/disks/", mountsUnder(unraidMountinfo, "/disks"), true) {
+		got = append(got, m.point)
+	}
 	// Datasets and overlays inside a pool stay in the list here; mountedDisks drops
 	// whatever is inside a disk it has already reported.
 	want := []string{

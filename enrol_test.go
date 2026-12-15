@@ -174,3 +174,50 @@ func TestStateDirFor(t *testing.T) {
 		}
 	}
 }
+
+func TestReenrolIfRejected(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "ormo_new", "deviceId": "dev_1", "name": "nas"})
+	}))
+	defer srv.Close()
+
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveToken(dir, "ormo_old"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Endpoint: srv.URL + "/v1/ingest", InstallCode: "oic_new", StateDir: dir, Token: "ormo_old"}
+
+	// Anything but a 401 leaves the token alone.
+	for _, err := range []error{
+		&ingestHTTPError{Status: 500, Body: "oops"},
+		&ingestHTTPError{Status: 400, Body: "bad"},
+		os.ErrDeadlineExceeded,
+	} {
+		if tried, _ := reenrolIfRejected(&cfg, srv.Client(), err); tried {
+			t.Errorf("tried to enrol after %v", err)
+		}
+	}
+	// No code in the environment (a native install): nothing to try.
+	noCode := cfg
+	noCode.InstallCode = ""
+	if tried, _ := reenrolIfRejected(&noCode, srv.Client(), &ingestHTTPError{Status: 401}); tried {
+		t.Error("tried to enrol without a code")
+	}
+	if calls != 0 {
+		t.Fatalf("redeemed %d times before the 401", calls)
+	}
+
+	// A rejected token with a code: redeem it, and save and use the new token.
+	tried, err := reenrolIfRejected(&cfg, srv.Client(), &ingestHTTPError{Status: 401, Body: "Unknown device token"})
+	if !tried || err != nil || calls != 1 {
+		t.Fatalf("tried=%v err=%v calls=%d", tried, err, calls)
+	}
+	if cfg.Token != "ormo_new" || readSavedToken(dir) != "ormo_new" {
+		t.Errorf("token = %q, saved = %q", cfg.Token, readSavedToken(dir))
+	}
+}
