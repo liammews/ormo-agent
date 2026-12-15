@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/kardianos/service"
@@ -21,7 +22,7 @@ type serviceScope struct {
 // installedScopes finds the agent's services: this user's (the machine's, as root),
 // and when not root also the machine's, which an install with sudo sets up.
 func installedScopes(cfg Config) []serviceScope {
-	root := os.Geteuid() == 0
+	root := isAdmin()
 	scopes := []bool{!root}
 	if !root {
 		scopes = append(scopes, false)
@@ -72,6 +73,12 @@ func installedNotice(scopes []serviceScope, root bool, server string) string {
 	fmt.Fprintf(&b, "  %-24s everything else\n", "ormo-agent --help")
 	b.WriteString("\nTo run another copy in this terminal anyway, give it a flag such as --endpoint.\n")
 	return b.String()
+}
+
+// isAdmin: root, or on Windows, where the service is always the machine's. (Only an
+// Administrator can ask Windows about services, so a notice there means one.)
+func isAdmin() bool {
+	return runtime.GOOS == "windows" || os.Geteuid() == 0
 }
 
 // displayServer shows an ingest endpoint as the server's address.

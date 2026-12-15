@@ -57,7 +57,8 @@ func isInterpreterName(lower string) bool {
 }
 
 func matchServiceSignature(ctx context.Context, cand procCandidate) (string, string, bool) {
-	lowerName := strings.ToLower(strings.TrimSpace(cand.sample.Name))
+	// Windows names processes after their file, e.g. ollama.exe.
+	lowerName := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(cand.sample.Name)), ".exe")
 	if lowerName == "" || lowerName == "ormo-agent" {
 		return "", "", false
 	}
