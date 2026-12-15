@@ -92,6 +92,12 @@ func loadConfig() Config {
 		}
 	})
 
+	// Run by hand with no server given: use the one the installed agent saved.
+	if !cfg.EndpointSet {
+		if saved := readSavedEndpoint(cfg.StateDir); saved != "" {
+			cfg.Endpoint = saved
+		}
+	}
 	cfg.Endpoint = normalizeEndpoint(cfg.Endpoint)
 	cfg.Interval = clampInterval(cfg.Interval)
 	if cfg.TopProcesses < 0 {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+
+	"golang.org/x/term"
 )
 
 func main() {
@@ -11,6 +13,19 @@ func main() {
 	if cfg.TokenOnCommandLine {
 		log.Printf("warning: -token on the command line is visible to every user on this machine (ps, service files). " +
 			"Reinstall with an install code, or use ORMO_TOKEN, so the token is kept in a private file instead.")
+	}
+
+	// `ormo-agent` typed on its own where the service is installed: explain, rather than
+	// start a second copy alongside it.
+	if len(os.Args) == 1 && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		server := ""
+		if cfg.EndpointSet || readSavedEndpoint(cfg.StateDir) != "" {
+			server = displayServer(cfg.Endpoint)
+		}
+		if notice := installedNotice(installedScopes(cfg), os.Geteuid() == 0, server); notice != "" {
+			fmt.Print(notice)
+			return
+		}
 	}
 
 	switch {

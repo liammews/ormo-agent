@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -140,12 +141,16 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 // serviceConfig is the service the install script sets up: a system service when run
 // as root, otherwise one for this user.
 func serviceConfig(cfg Config) *service.Config {
+	return serviceConfigFor(cfg, os.Geteuid() != 0)
+}
+
+func serviceConfigFor(cfg Config, user bool) *service.Config {
 	svcCfg := &service.Config{
 		Name:        "ormo-agent",
 		DisplayName: "Ormo Monitor Agent",
 		Description: "Lightweight telemetry agent for ormo-monitor.",
 		Option: service.KeyValue{
-			"UserService": os.Geteuid() != 0,
+			"UserService": user,
 			"KeepAlive":   true,
 			"RunAtLoad":   true,
 		},
@@ -162,10 +167,26 @@ func newAgentService(cfg Config) (service.Service, error) {
 }
 
 func restartService(svc service.Service) error {
-	if _, err := svc.Status(); errors.Is(err, service.ErrNotInstalled) {
+	if _, installed := serviceStatus(svc); !installed {
 		return errNoService
 	}
 	return svc.Restart()
+}
+
+// serviceStatus reports whether the service is installed, and its state. An error
+// other than "not installed" usually means there's no service manager to ask (a
+// container, or SysV's `service` command missing), so it counts as not installed.
+// The exception is a systemd unit in the failed state, which is installed.
+func serviceStatus(svc service.Service) (service.Status, bool) {
+	status, err := svc.Status()
+	switch {
+	case err == nil:
+		return status, true
+	case errors.Is(err, service.ErrNotInstalled):
+		return service.StatusUnknown, false
+	default:
+		return service.StatusUnknown, strings.Contains(err.Error(), "failed state")
+	}
 }
 
 func runService(cfg Config) error {
