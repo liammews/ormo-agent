@@ -1,0 +1,9 @@
+<CommunityApplications>
+  <Profile>
+Ormo is server monitoring for homelabs and small fleets. This repository is its agent: open source, outbound-only, and it never runs anything it's sent.
+
+The **ormo-agent** template reports your Unraid server's CPU, memory, network, array, pools and containers to Ormo. You need an Ormo account for the install code. Questions and bugs: GitHub issues on this repository.
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/liammews/ormo-agent/main/icon.png</Icon>
+  <WebPage>https://github.com/liammews/ormo-agent</WebPage>
+</CommunityApplications>

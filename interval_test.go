@@ -61,3 +61,18 @@ func TestSenderDecodesIntervalSec(t *testing.T) {
 		t.Fatalf("expected IntervalSec=5, got %#v", reply)
 	}
 }
+
+func TestNormalizeEndpoint(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://stage.ormo.dev":             "https://stage.ormo.dev/v1/ingest",
+		"https://stage.ormo.dev/":            "https://stage.ormo.dev/v1/ingest",
+		" https://stage.ormo.dev/v1/ingest ": "https://stage.ormo.dev/v1/ingest",
+		"http://localhost:4000/v1/ingest":    "http://localhost:4000/v1/ingest",
+		"https://example.com/custom/path":    "https://example.com/custom/path",
+		"not a url":                          "not a url",
+	} {
+		if got := normalizeEndpoint(in); got != want {
+			t.Errorf("normalizeEndpoint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

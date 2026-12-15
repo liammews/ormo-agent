@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"flag"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -73,6 +74,7 @@ func loadConfig() Config {
 		}
 	})
 
+	cfg.Endpoint = normalizeEndpoint(cfg.Endpoint)
 	cfg.Interval = clampInterval(cfg.Interval)
 	if cfg.TopProcesses < 0 {
 		cfg.TopProcesses = 0
@@ -137,6 +139,21 @@ func sanitizeSlug(s string) string {
 		return out[:32]
 	}
 	return out
+}
+
+// normalizeEndpoint accepts the server's address on its own (https://ormo.example)
+// as well as the full ingest URL, so a setup screen can ask for just the address.
+func normalizeEndpoint(raw string) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return raw
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/v1/ingest"
+		return u.String()
+	}
+	return raw
 }
 
 func envOr(key, fallback string) string {

@@ -148,6 +148,36 @@ The agent gets no view of your files:
 The container doesn't report processes, services or package updates: it can only see
 its own.
 
+### Unraid: one container from the Apps tab
+
+[`templates/ormo-agent.xml`](templates/ormo-agent.xml) is an Unraid template: the
+agent alone, with no sidecars and no `.env`, filled in from Unraid's own form. Paste the
+install code and your Ormo server's address, then Apply.
+
+It trades some of the isolation above for that:
+
+- **Host network**, so the container's own network counters are the server's.
+- **`/mnt` read-only at `/disks/mnt`.** The agent reports every disk below
+  `ORMO_DISKS_DIR` (`/disks` in the image) by its host path: the array (`/mnt/user`),
+  each pool and any unassigned disks, without the array's per-disk mounts, network
+  shares, folders in RAM (a pool that didn't mount) or the ZFS datasets inside a pool.
+  It only calls `statfs`, but unlike the sidecar it could read those files.
+- **The Docker socket, read-only**, joined with `--group-add=281` (Unraid's docker
+  group). The agent refuses any Docker call but `GET /containers/json` and
+  `GET /containers/<id>/stats` itself; that keeps a bug from ever calling anything else,
+  but unlike the proxy it can't stop code running inside the agent.
+- Still a non-root user, a read-only filesystem, no capabilities, `no-new-privileges`
+  and a memory limit.
+
+To try it before it's in Community Apps, from a terminal on the server:
+
+```sh
+wget -O /boot/config/plugins/dockerMan/templates-user/my-ormo-agent.xml \
+  https://raw.githubusercontent.com/liammews/ormo-agent/main/templates/ormo-agent.xml
+```
+
+then Docker → Add Container → Template: ormo-agent.
+
 ## Run it by hand
 
 ```sh
@@ -159,7 +189,7 @@ ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest
 
 | Flag | Env var | Default | |
 | --- | --- | --- | --- |
-| `--endpoint` | `ORMO_ENDPOINT` | `http://localhost:4000/v1/ingest` | Ingest URL |
+| `--endpoint` | `ORMO_ENDPOINT` | `http://localhost:4000/v1/ingest` | Ingest URL, or just the server's address (`https://ormo.example` means `https://ormo.example/v1/ingest`) |
 | | `ORMO_TOKEN` | | This machine's token, if you're not using an install code. (`--token` still works but shows the token in `ps`.) |
 | `--interval` | `ORMO_INTERVAL` | `5s` | How often to send a heartbeat (minimum 5s) |
 | `--top-procs` | `ORMO_TOP_PROCS` | `8` | How many top processes to report (0–25) |
@@ -168,6 +198,8 @@ ormo-agent --endpoint https://ingest.ormo.dev/v1/ingest
 | `--enrol` | | | Enrol with the install code, save the token, and exit |
 | | `ORMO_DISKS` | discovered | Disks to report, as `path=name,…`: an empty folder per disk (the image uses this) |
 | | `ORMO_DISK_STATS_PATH` | | A file of `stat -f -c '%n %S %b %f %a'` lines to report disks from |
+| | `ORMO_DISKS_DIR` | `/disks` in the image | Report the disks mounted below this folder by their host path (`/disks/mnt/tank` is `/mnt/tank`) |
+| | `ORMO_NET_DEV_PATH` | | A copy of the host's `/proc/net/dev` to read network counters from (the compose file's sidecar) |
 | `--state-dir` | `ORMO_STATE_DIR` | see [above](#where-the-token-is-kept) | Where the token and device ID are kept (`/data` in the image) |
 | `--name` | `ORMO_NAME` | the hostname | Machine name to enrol with |
 | | `ORMO_HOSTNAME` | the kernel's | Hostname to report |
