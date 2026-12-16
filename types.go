@@ -25,7 +25,10 @@ type HeartbeatPayload struct {
 	TopProcesses []ProcessSample   `json:"topProcesses"`
 	// Set only on the heartbeat after a package update check.
 	Packages *PackageCheck `json:"packages,omitempty"`
-	// Batched results from uptime checks assigned to this agent.
+	// Says this agent speaks the check contract (protocol 2) and whether checks are on.
+	// Ormo assigns checks only to agents that send it.
+	Checks *CheckCapability `json:"checks,omitempty"`
+	// Results of checks Ormo assigned to this agent, oldest first.
 	CheckResults []CheckResult `json:"checkResults,omitempty"`
 	// What happened since the last heartbeat: reboots, kills, container deaths.
 	Events []MachineEvent `json:"events,omitempty"`
@@ -33,25 +36,59 @@ type HeartbeatPayload struct {
 	FailedUnits *[]string `json:"failedUnits,omitempty"`
 }
 
-type AssignedCheck struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	Target         string `json:"target"`
-	IntervalSec    int    `json:"intervalSec"`
-	TimeoutMs      int    `json:"timeoutMs"`
-	ExpectedStatus *int   `json:"expectedStatus,omitempty"`
-	Keyword        string `json:"keyword,omitempty"`
-	SSLWarnDays    int    `json:"sslWarnDays,omitempty"`
+// CheckCapability goes on every heartbeat. Enabled is false under -no-checks.
+type CheckCapability struct {
+	Protocol int  `json:"protocol"`
+	Enabled  bool `json:"enabled"`
 }
 
+// CheckAssignment is the reply's checksV2: the checks to run and how long the
+// assignment holds. Agents before 0.10.0 don't read it, and this agent ignores the
+// old "checks" field.
+type CheckAssignment struct {
+	// Server time (RFC 3339) after which the checks stop unless a reply renews them.
+	LeaseUntil string          `json:"leaseUntil"`
+	Checks     []AssignedCheck `json:"checks"`
+}
+
+type AssignedCheck struct {
+	ID         string `json:"id"`
+	Generation int64  `json:"generation"`
+	// http, tcp or ping.
+	Kind        string `json:"kind"`
+	Target      string `json:"target"`
+	IntervalSec int    `json:"intervalSec"`
+	TimeoutMs   int    `json:"timeoutMs"`
+	// Null or empty: any 2xx.
+	ExpectedStatuses []int  `json:"expectedStatuses"`
+	Keyword          string `json:"keyword"`
+	// present or absent.
+	KeywordMode     string `json:"keywordMode"`
+	FollowRedirects bool   `json:"followRedirects"`
+}
+
+// CheckResult is one run of a check: one attempt, or a failure and its re-check
+// 2 seconds later (Retried).
 type CheckResult struct {
-	CheckID      string  `json:"checkId"`
-	CheckedAt    string  `json:"checkedAt"`
-	OK           bool    `json:"ok"`
-	ResponseMs   *int    `json:"responseMs,omitempty"`
-	StatusCode   *int    `json:"statusCode,omitempty"`
-	Error        string  `json:"error,omitempty"`
-	SSLExpiresAt *string `json:"sslExpiresAt,omitempty"`
+	ID         string `json:"id"`
+	Generation int64  `json:"generation"`
+	// Random per agent process; RunSeq counts up within it.
+	BootNonce string `json:"bootNonce"`
+	RunSeq    uint64 `json:"runSeq"`
+	// When the attempt reported here started, by this machine's clock.
+	CheckedAt  string `json:"checkedAt"`
+	OK         bool   `json:"ok"`
+	Retried    bool   `json:"retried"`
+	ResponseMs *int   `json:"responseMs,omitempty"`
+	StatusCode *int   `json:"statusCode,omitempty"`
+	ErrorCode  string `json:"errorCode,omitempty"`
+	// Redacted: never a URL path or query, a keyword or a response body.
+	Error string `json:"error,omitempty"`
+	// Earlier results for this check dropped from a full queue since the last one sent.
+	Dropped        int     `json:"dropped,omitempty"`
+	SSLNotAfter    *string `json:"sslNotAfter,omitempty"`
+	SSLIssuer      string  `json:"sslIssuer,omitempty"`
+	SSLFingerprint string  `json:"sslFingerprint,omitempty"`
 }
 
 // CollectionSettings mirrors the workspace's Settings → Data collection. The

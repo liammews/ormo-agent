@@ -9,9 +9,9 @@ It runs on **Linux**, **macOS** and **Windows** (amd64 and arm64).
 
 - **It only sends data out.** Every few seconds the agent POSTs one JSON heartbeat to your
   ingest endpoint, using your machine's token. It opens no ports and listens for nothing.
-- **It can't be controlled remotely.** The only thing it reads from the server's reply is
-  which kinds of data your workspace wants collected (Settings → Data collection).
-  Nothing in a reply can make it run a command.
+- **It can't be controlled remotely.** It reads two things from the server's reply: which
+  kinds of data your workspace wants collected (Settings → Data collection), and which
+  [uptime checks](#uptime-checks) to run. Nothing in a reply can make it run a command.
 - **It's easy to audit.** About 2,500 lines of Go with two dependencies:
   [gopsutil](https://github.com/shirou/gopsutil) and
   [kardianos/service](https://github.com/kardianos/service). The full payload is defined in
@@ -38,6 +38,33 @@ your workspace in **Settings → Data collection**.
 
 On Windows there's no CPU temperature or package update count yet, and GPUs are NVIDIA
 only. Disks are drive letters, with the system drive (usually `C:`) first.
+
+## Uptime checks
+
+From 0.10.0, Ormo can ask a machine's agent to check targets the machine can reach, such
+as a web app on the LAN, a database port or a NAS behind Tailscale. Those checks are
+HTTP(S) requests, TCP connects or pings, nothing else.
+
+- **Who decides.** Only a workspace's owners and admins can give a machine checks. They
+  can point them at anything the machine can reach, **including private addresses on
+  its network**, which is what the checks are for.
+- **What's always refused.** Cloud metadata endpoints (`169.254.169.254`,
+  `fd00:ec2::254`, `100.100.100.200`, and the same addresses in IPv4-mapped, NAT64 and
+  6to4 form). The address is checked when each connection opens, redirects included, so a
+  DNS name or a redirect can't get round it.
+- **What's never sent.** Requests carry no credentials and no cookies. They ignore proxy
+  settings and don't pass a Referer on redirects. Response bodies are read only to look
+  for a keyword, and never leave the machine. Errors are reported without the URL's path
+  or query.
+- **Leases.** Each assignment expires a few heartbeats after Ormo last renewed it. A
+  machine that's deleted, revoked or cut off from Ormo stops checking on its own.
+- **Turn them off** with `--no-checks` (or `ORMO_NO_CHECKS=1`). The agent tells Ormo
+  that checks are off, and Ormo then shows its checks as turned off on this machine.
+  With the installer: `… | sh -s -- … --no-checks`.
+
+Ping checks use the system `ping`, and the Docker image includes it. Where ping can't
+run (not installed, or not permitted), the check reports that rather than a host being
+down.
 
 ## Install
 
@@ -247,6 +274,7 @@ running, and how to update it. Give it any flag to run a copy anyway.
 | `--state-dir` | `ORMO_STATE_DIR` | see [above](#where-the-token-is-kept) | Where the token and device ID are kept (`/data` in the image) |
 | `--name` | `ORMO_NAME` | the hostname | Machine name to enrol with |
 | | `ORMO_HOSTNAME` | the kernel's | Hostname to report |
+| `--no-checks` | `ORMO_NO_CHECKS` | off | Don't run [uptime checks](#uptime-checks) for the workspace |
 | `--once` | | | Send one heartbeat and exit |
 | `--service` | | | `install`, `uninstall`, `start`, `stop` or `restart` the background service |
 
@@ -255,10 +283,15 @@ running, and how to update it. Give it any flag to run a copy anyway.
 Requires the Go version in [`go.mod`](go.mod).
 
 ```sh
-make build     # bin/ormo-agent for this machine
+make build     # bin/ormo-agent, bin/ormo and bin/ormo-probe for this machine
 make release   # every platform, into dist/, with checksums.txt
 make vet       # go vet + gofmt
 ```
+
+`cmd/ormo-probe` is the probe Ormo runs on its own servers for external uptime checks
+(Linux amd64 and arm64 only). It shares the check code in `internal/checks` with the
+agent, but its policy is stricter: public addresses only. The wire formats for both
+are in [docs/checks-protocol.md](docs/checks-protocol.md).
 
 ## Security
 

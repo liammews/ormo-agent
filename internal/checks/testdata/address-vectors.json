@@ -1,0 +1,354 @@
+{
+  "description": "Address policy test vectors shared by ormo-agent (internal/checks) and Ormo's TypeScript target validator. 'agent' is the policy for checks run by a machine's own agent (only cloud metadata is refused); 'external' is the policy for Ormo's probes (public unicast only). Keep both copies identical.",
+  "addresses": [
+    {
+      "address": "169.254.169.254",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "cloud metadata"
+    },
+    {
+      "address": "100.100.100.200",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "Alibaba metadata"
+    },
+    {
+      "address": "fd00:ec2::254",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "AWS IPv6 metadata"
+    },
+    {
+      "address": "::ffff:169.254.169.254",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "IPv4-mapped metadata"
+    },
+    {
+      "address": "::ffff:a9fe:a9fe",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "IPv4-mapped metadata, hex"
+    },
+    {
+      "address": "::ffff:0:a9fe:a9fe",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "IPv4-translated metadata"
+    },
+    {
+      "address": "::169.254.169.254",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "IPv4-compatible metadata"
+    },
+    {
+      "address": "64:ff9b::a9fe:a9fe",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "NAT64 well-known prefix metadata"
+    },
+    {
+      "address": "64:ff9b::169.254.169.254",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "NAT64 well-known prefix metadata, dotted"
+    },
+    {
+      "address": "64:ff9b:1::a9fe:a9fe",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "NAT64 local-use /96 metadata"
+    },
+    {
+      "address": "64:ff9b:1:a9fe:a9:fe00::",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "NAT64 local-use /48 metadata (RFC 6052)"
+    },
+    {
+      "address": "2002:a9fe:a9fe::1",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "6to4 metadata"
+    },
+    {
+      "address": "::ffff:100.100.100.200",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "IPv4-mapped Alibaba metadata"
+    },
+    {
+      "address": "fe80::1%eth0",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "link-local with zone id"
+    },
+    {
+      "address": "127.0.0.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "loopback"
+    },
+    {
+      "address": "::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "IPv6 loopback"
+    },
+    {
+      "address": "10.1.2.3",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "private"
+    },
+    {
+      "address": "172.16.0.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "private"
+    },
+    {
+      "address": "192.168.1.10",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "private"
+    },
+    {
+      "address": "100.114.229.112",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "carrier-grade NAT / Tailscale"
+    },
+    {
+      "address": "169.254.10.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "link-local"
+    },
+    {
+      "address": "0.0.0.0",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "this network"
+    },
+    {
+      "address": "224.0.0.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "multicast"
+    },
+    {
+      "address": "255.255.255.255",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "broadcast"
+    },
+    {
+      "address": "192.0.2.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "documentation"
+    },
+    {
+      "address": "198.18.0.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "benchmarking"
+    },
+    {
+      "address": "fc00::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "unique local"
+    },
+    {
+      "address": "fd12:3456::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "unique local"
+    },
+    {
+      "address": "fe80::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "link-local"
+    },
+    {
+      "address": "ff02::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "multicast"
+    },
+    {
+      "address": "::",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "unspecified"
+    },
+    {
+      "address": "2001:db8::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "documentation"
+    },
+    {
+      "address": "100::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "discard"
+    },
+    {
+      "address": "::ffff:10.0.0.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "IPv4-mapped private"
+    },
+    {
+      "address": "::ffff:127.0.0.1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "IPv4-mapped loopback"
+    },
+    {
+      "address": "64:ff9b::a00:1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "NAT64 of a private address"
+    },
+    {
+      "address": "64:ff9b::808:808",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "NAT64 of a public address: the whole prefix is refused"
+    },
+    {
+      "address": "64:ff9b:1::808:808",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "NAT64 local-use: the whole prefix is refused"
+    },
+    {
+      "address": "2002:a00:1::1",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "6to4 of a private address"
+    },
+    {
+      "address": "2002:808:808::1",
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "6to4 of a public address"
+    },
+    {
+      "address": "2001:0:4136:e378:8000:63bf:f5ff:fffe",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "Teredo whose client is 10.0.0.1"
+    },
+    {
+      "address": "8.8.8.8",
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "public"
+    },
+    {
+      "address": "1.1.1.1",
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "public"
+    },
+    {
+      "address": "93.184.215.14",
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "public"
+    },
+    {
+      "address": "2606:4700:4700::1111",
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "public IPv6"
+    },
+    {
+      "address": "::ffff:8.8.8.8",
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "IPv4-mapped public"
+    },
+    {
+      "address": "2001:0:a00:1::f7f7:f7f7",
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "Teredo whose server is 10.0.0.1"
+    },
+    {
+      "address": "64:ff9b:1:0:a9:fea9:fe00:0",
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "NAT64 local-use /64 metadata (RFC 6052)"
+    }
+  ],
+  "resolutions": [
+    {
+      "host": "public.example",
+      "answers": [
+        "93.184.215.14",
+        "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
+      ],
+      "agent": "allowed",
+      "external": "allowed",
+      "note": "public A and AAAA"
+    },
+    {
+      "host": "mixed.example",
+      "answers": [
+        "93.184.215.14",
+        "10.0.0.5"
+      ],
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "one private answer refuses the name"
+    },
+    {
+      "host": "mixed6.example",
+      "answers": [
+        "93.184.215.14",
+        "fd00::5"
+      ],
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "private AAAA beside a public A"
+    },
+    {
+      "host": "meta.example",
+      "answers": [
+        "10.0.0.5",
+        "169.254.169.254"
+      ],
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "metadata among the answers"
+    },
+    {
+      "host": "meta6.example",
+      "answers": [
+        "2606:4700:4700::1111",
+        "::ffff:169.254.169.254"
+      ],
+      "agent": "blocked",
+      "external": "blocked",
+      "note": "mapped metadata among the answers"
+    },
+    {
+      "host": "lan.example",
+      "answers": [
+        "192.168.1.20"
+      ],
+      "agent": "allowed",
+      "external": "blocked",
+      "note": "LAN only"
+    }
+  ]
+}

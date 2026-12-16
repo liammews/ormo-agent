@@ -14,6 +14,7 @@ INTERVAL="5s"
 REPO="${ORMO_GITHUB_REPO:-liammews/ormo-agent}"
 BASE_URL=""
 NO_SERVICE="0"
+NO_CHECKS=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -24,12 +25,13 @@ while [ "$#" -gt 0 ]; do
     --base-url) BASE_URL="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
     --no-service) NO_SERVICE="1"; shift 1 ;;
+    --no-checks) NO_CHECKS="-no-checks"; shift 1 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
 if [ -z "$ENDPOINT" ] || { [ -z "$TOKEN" ] && [ -z "$CODE" ]; }; then
-  echo "Usage: install.sh --endpoint <URL> (--code <INSTALL_CODE> | --token <TOKEN>) [--interval 5s] [--base-url <URL>] [--no-service]" >&2
+  echo "Usage: install.sh --endpoint <URL> (--code <INSTALL_CODE> | --token <TOKEN>) [--interval 5s] [--base-url <URL>] [--no-service] [--no-checks]" >&2
   exit 1
 fi
 
@@ -118,7 +120,8 @@ mv "$TMP_FILE" "$TARGET"
 # service is removed so a rejected code leaves it running.
 echo "==> Enrolling"
 if [ "$NO_SERVICE" = "1" ]; then
-  ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -enrol
+  # shellcheck disable=SC2086 # NO_CHECKS is empty or one flag
+  ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" $NO_CHECKS -enrol
   exit 0
 fi
 ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -enrol >/dev/null
@@ -126,9 +129,17 @@ ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -e
 "$TARGET" --service stop >/dev/null 2>&1 || true
 "$TARGET" --service uninstall >/dev/null 2>&1 || true
 echo "==> Registering background service..."
-"$TARGET" -endpoint "$ENDPOINT" -interval "$INTERVAL" --service install
+# shellcheck disable=SC2086 # NO_CHECKS is empty or one flag
+"$TARGET" -endpoint "$ENDPOINT" -interval "$INTERVAL" $NO_CHECKS --service install
 "$TARGET" --service start
 echo "==> ormo-agent installed and running in the background!"
+if [ -n "$NO_CHECKS" ]; then
+  echo "Uptime checks are off on this machine."
+else
+  echo "Your workspace's owners and admins can have this machine run uptime checks, including"
+  echo "against private addresses on its network. To turn that off, run this installer again"
+  echo "with --no-checks."
+fi
 
 # Installed just for this user. systemd only runs a user's services while they have a
 # session, so try to turn on lingering; many systems only let root do that.
