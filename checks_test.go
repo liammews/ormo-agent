@@ -112,11 +112,11 @@ func TestLeaseEndsByWallClockAfterSleep(t *testing.T) {
 	f := newFake()
 	r := newCheckRunner(context.Background(), f.run)
 	defer r.Stop()
-	now := time.Now()
-	r.now = func() time.Time { return now }
+	var slept atomic.Int64
+	r.now = func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }
 	r.Apply(&CheckAssignment{Checks: []AssignedCheck{tcpCheck("chk_a", 1, "a:1")}}, time.Hour)
 	waitFor(t, "first run", func() bool { return f.count("a:1") == 1 })
-	now = now.Add(2 * time.Hour)
+	slept.Store(int64(2 * time.Hour))
 	if r.leaseHolds() || r.Running() != 0 {
 		t.Fatal("ran past the lease's wall-clock end")
 	}
@@ -124,6 +124,7 @@ func TestLeaseEndsByWallClockAfterSleep(t *testing.T) {
 
 func TestResultFromCancelledRunIsNotQueued(t *testing.T) {
 	r := newCheckRunner(context.Background(), newFake().run)
+	r.leaseEnd = time.Now().Add(time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	r.push(ctx, queuedResult("chk_a", 1))
@@ -206,6 +207,7 @@ func queuedResult(id string, seq uint64) CheckResult {
 
 func TestResultQueueIsPerCheckAndReportsDrops(t *testing.T) {
 	r := newCheckRunner(context.Background(), newFake().run)
+	r.leaseEnd = time.Now().Add(time.Hour)
 	var seq uint64
 	for i := 0; i < maxQueuedPerCheck+5; i++ {
 		seq++
@@ -250,6 +252,7 @@ func TestReturnBacksOffAndKeepsDropCounts(t *testing.T) {
 	now := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 	r := newCheckRunner(context.Background(), newFake().run)
 	r.now = func() time.Time { return now }
+	r.leaseEnd = now.Add(24 * time.Hour)
 	r.push(context.Background(), queuedResult("chk_a", 1))
 	batch := r.Take(50)
 	batch[0].Dropped = 2
@@ -283,6 +286,15 @@ func TestReturnBacksOffAndKeepsDropCounts(t *testing.T) {
 	r.Delivered()
 	if len(r.Take(50)) != 1 {
 		t.Fatal("Delivered didn't end the back-off")
+	}
+}
+
+func TestResultAfterLeaseEndIsDropped(t *testing.T) {
+	r := newCheckRunner(context.Background(), newFake().run)
+	r.leaseEnd = time.Now().Add(-time.Second)
+	r.push(context.Background(), queuedResult("chk_a", 1))
+	if r.Take(50) != nil {
+		t.Fatal("queued a result finished after the lease ended")
 	}
 }
 

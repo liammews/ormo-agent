@@ -307,6 +307,58 @@ func TestProbeFreshResultsDontWaitBehindRetries(t *testing.T) {
 	}
 }
 
+// Retries stuck on a stalled Ormo never take the last post slot from a fresh result.
+func TestProbeFreshResultGetsASlotWhileRetriesStall(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	var mu sync.Mutex
+	freshAcked := false
+	seen := map[string]bool{}
+	jobs := func(prefix string, n int) []job {
+		var out []job
+		for i := 0; i < n; i++ {
+			out = append(out, job{JobID: fmt.Sprintf("%s_%d", prefix, i), CheckID: "chk", Spec: jobSpec{Kind: "tcp", Target: "127.0.0.1:1"}, TimeoutMs: 1000, DeadlineInMs: 3000})
+		}
+		return out
+	}
+	ormo := &fakeOrmo{
+		pollReply: func(n int) (int, any) {
+			switch n {
+			case 1:
+				return 200, pollResponse{Jobs: jobs("old", 60)}
+			case 6:
+				return 200, pollResponse{Jobs: jobs("fresh", 1)}
+			}
+			return idle(n)
+		},
+		ackReply: func(n int, req resultsRequest) (int, any) {
+			if strings.HasPrefix(req.Results[0].JobID, "fresh") {
+				mu.Lock()
+				freshAcked = true
+				mu.Unlock()
+				return 200, resultsResponse{Acked: []string{req.Results[0].JobID}}
+			}
+			// First sends fail at once; every resend hangs, as if Ormo had stalled.
+			mu.Lock()
+			resend := seen[req.Results[0].JobID]
+			for _, r := range req.Results {
+				seen[r.JobID] = true
+			}
+			mu.Unlock()
+			if resend {
+				<-release
+			}
+			return 502, nil
+		},
+	}
+	startProbe(t, ormo, "prb_test")
+	eventually(t, "the fresh result to be acknowledged", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return freshAcked
+	})
+}
+
 func TestProbeWaitsForItsOwnAddresses(t *testing.T) {
 	ormo := &fakeOrmo{pollReply: idle}
 	srv := httptest.NewServer(ormo)

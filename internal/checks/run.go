@@ -98,6 +98,8 @@ type Runner struct {
 	GOOS   string
 	// Extra root CAs (tests); nil means the system pool.
 	RootCAs *x509.CertPool
+	// Optional: called before every connection, redirects included; an error stops it.
+	BeforeDial func() error
 }
 
 func (r *Runner) policy() *Policy {

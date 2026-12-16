@@ -155,6 +155,47 @@ func TestHTTPStalledRedirectBodyIsNotAwaited(t *testing.T) {
 	}
 }
 
+func TestHTTPStalledRefusedRedirectIsNotAwaited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "ftp://example.com/")
+		w.WriteHeader(http.StatusFound)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	started := time.Now()
+	s := httpSpec(srv.URL)
+	s.Timeout = 3 * time.Second
+	if out := agentRunner().Run(context.Background(), s); out.ErrorCode != ErrOther || time.Since(started) > time.Second {
+		t.Fatalf("got %+v after %s", out, time.Since(started))
+	}
+}
+
+func TestBeforeDialStopsEveryHop(t *testing.T) {
+	var allowed atomic.Bool
+	allowed.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			allowed.Store(false)
+			http.Redirect(w, r, "/end", http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	r := agentRunner()
+	r.BeforeDial = func() error {
+		if !allowed.Load() {
+			return errors.New("lease over")
+		}
+		return nil
+	}
+	if out := r.Run(context.Background(), httpSpec(srv.URL+"/start")); out.OK {
+		t.Fatalf("followed a redirect after BeforeDial refused: %+v", out)
+	}
+}
+
 func TestHTTPRedirectHopsAreGuarded(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

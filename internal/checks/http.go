@@ -83,15 +83,16 @@ func (r *Runner) runHTTP(ctx context.Context, spec Spec) Outcome {
 			if !spec.FollowRedirects {
 				return http.ErrUseLastResponse
 			}
+			// Close the redirect's body now, so Go doesn't wait to drain a stalled one,
+			// whether the redirect is followed or refused.
+			if req.Response != nil && req.Response.Body != nil {
+				_ = req.Response.Body.Close()
+			}
 			if len(via) > MaxRedirects {
 				return errTooManyRedirects
 			}
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return errBadRedirect
-			}
-			// Close the redirect's body now, so Go doesn't wait to drain a stalled one.
-			if req.Response != nil && req.Response.Body != nil {
-				_ = req.Response.Body.Close()
 			}
 			// Nothing about the previous hop goes to the next one.
 			req.URL.User = nil

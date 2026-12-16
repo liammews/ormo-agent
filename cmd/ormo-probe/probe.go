@@ -447,13 +447,18 @@ type outgoing struct {
 	nextTry  time.Time
 	backoff  time.Duration
 	inFlight bool
+	// Sent at least once already.
+	retry bool
 }
 
 type postOutcome struct {
 	ids   []string
 	acked map[string]bool
 	err   error
+	retry bool
 }
+
+type postSlots struct{ total, retries int }
 
 // sendResults posts results as soon as they arrive, up to maxPostsInFlight posts at
 // once, each bounded by postTimeout. A result that isn't acknowledged is retried with
@@ -462,11 +467,12 @@ type postOutcome struct {
 func (p *probe) sendResults(ctx context.Context) {
 	pending := map[string]*outgoing{}
 	done := make(chan postOutcome, maxPostsInFlight)
-	posts := 0
+	var slots postSlots
 	open := true
-	for open || len(pending) > 0 || posts > 0 {
+	for open || len(pending) > 0 || slots.total > 0 {
 		now := time.Now()
-		p.startPosts(ctx, pending, &posts, done, now)
+		p.startPosts(ctx, pending, &slots, done, now)
+		posts := slots.total
 
 		var wake <-chan time.Time
 		var timer *time.Timer
@@ -495,7 +501,10 @@ func (p *probe) sendResults(ctx context.Context) {
 			now := time.Now()
 			pending[res.JobID] = &outgoing{res: res, expires: now.Add(resultGrace), nextTry: now, backoff: resultRetryMin}
 		case out := <-done:
-			posts--
+			slots.total--
+			if out.retry {
+				slots.retries--
+			}
 			if out.err != nil {
 				log.Printf("sending %d results failed: %v", len(out.ids), out.err)
 			}
@@ -508,7 +517,7 @@ func (p *probe) sendResults(ctx context.Context) {
 					delete(pending, id)
 					continue
 				}
-				o.inFlight = false
+				o.inFlight, o.retry = false, true
 				o.nextTry = time.Now().Add(jitter(o.backoff))
 				o.backoff = min(o.backoff*2, resultRetryMax)
 			}
@@ -531,48 +540,54 @@ func nextDue(pending map[string]*outgoing) (time.Time, bool) {
 	return next, found
 }
 
-// startPosts sends whatever is due, oldest-due first, in batches of up to 50.
-func (p *probe) startPosts(ctx context.Context, pending map[string]*outgoing, posts *int, done chan<- postOutcome, now time.Time) {
+// startPosts sends whatever is due in batches of up to 50: first sends before retries,
+// and retries never take the last slot, so a fresh confirm always has one.
+func (p *probe) startPosts(ctx context.Context, pending map[string]*outgoing, slots *postSlots, done chan<- postOutcome, now time.Time) {
 	for id, o := range pending {
 		if !o.inFlight && now.After(o.expires) {
 			delete(pending, id)
 			log.Printf("gave up sending the result of job %s", id)
 		}
 	}
-	for *posts < maxPostsInFlight {
-		var due []*outgoing
-		for _, o := range pending {
-			if !o.inFlight && !o.nextTry.After(now) {
-				due = append(due, o)
-			}
-		}
-		if len(due) == 0 {
-			return
-		}
-		sort.Slice(due, func(i, j int) bool { return due[i].nextTry.Before(due[j].nextTry) })
-		if len(due) > maxResultsPerPost {
-			due = due[:maxResultsPerPost]
-		}
-		batch := make([]jobResult, len(due))
-		ids := make([]string, len(due))
-		for i, o := range due {
-			o.inFlight = true
-			batch[i], ids[i] = o.res, o.res.JobID
-		}
-		*posts++
-		go func() {
-			postCtx, cancel := context.WithTimeout(ctx, postTimeout)
-			defer cancel()
-			var resp resultsResponse
-			elapsed, err := p.post(postCtx, "/v1/probe/results", resultsRequest{ProbeID: p.cfg.probeID, Results: batch}, &resp, 64*1024)
-			acked := map[string]bool{}
-			if err == nil {
-				p.lastRtt.Store(elapsed.Milliseconds())
-				for _, id := range resp.Acked {
-					acked[id] = true
+	for _, retry := range []bool{false, true} {
+		for slots.total < maxPostsInFlight && (!retry || slots.retries < maxPostsInFlight-1) {
+			var due []*outgoing
+			for _, o := range pending {
+				if !o.inFlight && o.retry == retry && !o.nextTry.After(now) {
+					due = append(due, o)
 				}
 			}
-			done <- postOutcome{ids: ids, acked: acked, err: err}
-		}()
+			if len(due) == 0 {
+				break
+			}
+			sort.Slice(due, func(i, j int) bool { return due[i].nextTry.Before(due[j].nextTry) })
+			if len(due) > maxResultsPerPost {
+				due = due[:maxResultsPerPost]
+			}
+			batch := make([]jobResult, len(due))
+			ids := make([]string, len(due))
+			for i, o := range due {
+				o.inFlight = true
+				batch[i], ids[i] = o.res, o.res.JobID
+			}
+			slots.total++
+			if retry {
+				slots.retries++
+			}
+			go func() {
+				postCtx, cancel := context.WithTimeout(ctx, postTimeout)
+				defer cancel()
+				var resp resultsResponse
+				elapsed, err := p.post(postCtx, "/v1/probe/results", resultsRequest{ProbeID: p.cfg.probeID, Results: batch}, &resp, 64*1024)
+				acked := map[string]bool{}
+				if err == nil {
+					p.lastRtt.Store(elapsed.Milliseconds())
+					for _, id := range resp.Acked {
+						acked[id] = true
+					}
+				}
+				done <- postOutcome{ids: ids, acked: acked, err: err, retry: retry}
+			}()
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log"
 	mrand "math/rand/v2"
 	"sort"
@@ -75,8 +76,19 @@ type CheckRunner struct {
 
 func NewCheckRunner(parent context.Context) *CheckRunner {
 	runner := &checks.Runner{Policy: checks.AgentPolicy(), UserAgent: "ormo-agent/" + AgentVersion}
-	return newCheckRunner(parent, runner.Run)
+	r := newCheckRunner(parent, runner.Run)
+	// Every connection, redirects included, checks the lease by the wall clock, so a
+	// request in flight when the machine slept doesn't carry on past it.
+	runner.BeforeDial = func() error {
+		if !r.leaseHolds() {
+			return errLeaseEnded
+		}
+		return nil
+	}
+	return r
 }
+
+var errLeaseEnded = errors.New("check lease ended")
 
 func newCheckRunner(parent context.Context, run checkExecutor) *CheckRunner {
 	return &CheckRunner{
@@ -369,6 +381,10 @@ func (r *CheckRunner) push(ctx context.Context, res CheckResult) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() != nil {
+		return
+	}
+	if !r.now().Round(0).Before(r.leaseEnd) {
+		r.stopAllLocked("the check assignment's lease ran out (the machine may have been asleep)")
 		return
 	}
 	r.addLocked(res)

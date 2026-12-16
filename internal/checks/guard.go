@@ -208,6 +208,11 @@ func (r *Runner) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 // dial connects to host:port through the policy. The dialer's Control hook checks the
 // address once more just before connect, so nothing reaches a socket unchecked.
 func (r *Runner) dial(ctx context.Context, network, address string) (net.Conn, error) {
+	if r.BeforeDial != nil {
+		if err := r.BeforeDial(); err != nil {
+			return nil, err
+		}
+	}
 	host, portStr, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
