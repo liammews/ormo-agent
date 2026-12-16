@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kardianos/service"
@@ -21,6 +22,8 @@ type agentProgram struct {
 	// Set while running as the service: records a clean stop, to tell a crash from a
 	// shutdown at the next start.
 	boot *BootTracker
+	// The running loop's check runner, for tests.
+	checks atomic.Pointer[CheckRunner]
 }
 
 func (p *agentProgram) Start(_ service.Service) error {
@@ -121,8 +124,13 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 	}
 
 	packages := NewPackageChecker()
-	checks := NewCheckRunner()
+	checks := NewCheckRunner(ctx)
 	defer checks.Stop()
+	p.checks.Store(checks)
+	checksOn := !p.cfg.NoChecks
+	if !checksOn {
+		log.Printf("checks are turned off on this machine (-no-checks); Ormo won't assign it any")
+	}
 	settings := defaultCollection
 	configuredInterval := clampInterval(p.cfg.Interval)
 	currentInterval := configuredInterval
@@ -130,6 +138,7 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 
 	firstDelivered := false
 	codeTried := false
+	replyUnreadable := false
 	sendOnce := func() {
 		collector.SetCollection(settings)
 		machine.SetCollection(settings)
@@ -152,16 +161,18 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		} else {
 			events.Clear()
 		}
-		if !p.cfg.NoChecks {
-			payload.CheckResults = checks.Take(50)
+		payload.Checks = &CheckCapability{Protocol: checkProtocol, Enabled: checksOn}
+		if checksOn {
+			payload.CheckResults = checks.Take(maxResultsPerHeartbeat)
 		}
 		reply, err := sender.Send(ctx, payload)
 		if reply != nil {
 			if reply.Collect != nil {
 				settings = *reply.Collect
 			}
-			if !p.cfg.NoChecks {
-				checks.Sync(ctx, reply.Checks)
+			// No checksV2 is no renewal: running checks stop when their lease ends.
+			if checksOn && reply.ChecksV2 != nil {
+				checks.Apply(reply.ChecksV2, checkLease(reply.ChecksV2, reply.ServerTime, time.Now()))
 			}
 			if next, changed := resolveServerInterval(configuredInterval, currentInterval, reply.IntervalSec); changed {
 				currentInterval = next
@@ -170,6 +181,9 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 				}
 				log.Printf("heartbeat interval adjusted to %s by server", currentInterval)
 			}
+		}
+		if isAuthRejected(err) {
+			checks.Revoke()
 		}
 		if err != nil && !codeTried {
 			if tried, enrolErr := reenrolIfRejected(&p.cfg, nil, err); tried {
@@ -182,17 +196,34 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 				}
 			}
 		}
-		if err == nil || isRejectedPayload(err) {
+		delivered := err == nil || errors.Is(err, errUnreadableReply)
+		if delivered || isRejectedPayload(err) {
 			// Delivered, or refused as they are (too big, say): don't send them again.
 			events.Remove(payload.Events)
 		}
-		if err != nil {
-			packages.Retry(payload.Packages)
-			if !isPermanentHTTPError(err) {
-				checks.Retry(payload.CheckResults)
+		var httpErr *ingestHTTPError
+		switch {
+		case delivered:
+			checks.Delivered()
+		case isRetryableDelivery(err):
+			var retryAfter time.Duration
+			if errors.As(err, &httpErr) {
+				retryAfter = httpErr.RetryAfter
 			}
+			checks.Return(payload.CheckResults, retryAfter)
+		}
+		if errors.Is(err, errUnreadableReply) {
+			if !replyUnreadable {
+				log.Printf("heartbeat delivered, but Ormo's reply couldn't be read (%v); settings stay as they were and assigned checks stop when their lease ends", err)
+			}
+			replyUnreadable = true
+		} else if err == nil {
+			replyUnreadable = false
+		} else {
+			packages.Retry(payload.Packages)
 			log.Printf("heartbeat send error: %v", err)
-		} else if !firstDelivered {
+		}
+		if delivered && !firstDelivered {
 			firstDelivered = true
 			if asService {
 				markDelivered(p.cfg.StateDir)

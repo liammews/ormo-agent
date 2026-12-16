@@ -18,7 +18,25 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/ormo-agent . \
  && mkdir -p /out/data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+# ping, for ping checks: Debian's iputils-ping and the libraries it needs beyond glibc
+# (distroless has no package manager). It runs unprivileged over ICMP datagram
+# sockets, which Docker allows by default (net.ipv4.ping_group_range); where the host
+# doesn't, ping checks report "unavailable" rather than down.
+FROM debian:12-slim AS ping
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends iputils-ping \
+ && mkdir -p /out/usr/bin \
+ && cp /usr/bin/ping /out/usr/bin/ping \
+ && for lib in $(ldd /usr/bin/ping | awk '/=>/ { print $3 }'); do \
+      case "$(basename "$lib")" in libc.so.*|libm.so.*|ld-linux*) continue ;; esac; \
+      dir="/out$(dirname "$(readlink -f "$lib")")"; \
+      mkdir -p "$dir" && cp -L "$lib" "$dir/$(basename "$lib")"; \
+    done \
+ && rm -rf /var/lib/apt/lists/*
+
+# base rather than static: ping needs glibc.
+FROM gcr.io/distroless/base-debian12:nonroot
+COPY --from=ping /out/ /
 COPY --from=build /out/ormo-agent /usr/local/bin/ormo-agent
 # Token and device ID live here; mount a volume so they survive upgrades.
 COPY --from=build --chown=65532:65532 /out/data /data
