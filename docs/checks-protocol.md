@@ -88,7 +88,8 @@ Reply:
 - The lease is measured from the reply's `Date` header, so a skewed agent clock doesn't
   stretch it. Without the header the agent uses its own clock. The lease is capped at
   1 h. A missing or past `leaseUntil` stops everything.
-- The lease is enforced by a timer and by the wall clock before every attempt. A machine
+- The lease is enforced by a timer and by the wall clock before every attempt, every
+  connection (redirects included) and every enqueued result. A machine
   that slept past its lease stops on waking, rather than running out the rest of the
   timer.
 - A reply without `checksV2` doesn't renew the lease. `checks: []` means run nothing.
@@ -144,8 +145,8 @@ out at 35 s.
 ```
 → `{ "acked": ["<jobId>", …] }`
 
-- Up to 4 posts run at once, each with a 10 s limit. Fresh results never wait behind
-  retries. Each unacknowledged result is retried on its own backoff (1 s, doubling to
+- Up to 4 posts run at once, each with a 10 s limit. First sends go before retries,
+  and retries never hold the last slot, so a fresh confirm always has one. Each unacknowledged result is retried on its own backoff (1 s, doubling to
   15 s) for up to 2 minutes, so Ormo dedups by `jobId`.
 - `queuedMs` is from receipt to start. `durationMs` is the run.
 
