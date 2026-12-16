@@ -204,7 +204,9 @@ func (p *agentProgram) runLoop(ctx context.Context) {
 		var httpErr *ingestHTTPError
 		switch {
 		case delivered:
-			checks.Delivered()
+			if len(payload.CheckResults) > 0 {
+				checks.Delivered()
+			}
 		case isRetryableDelivery(err):
 			var retryAfter time.Duration
 			if errors.As(err, &httpErr) {

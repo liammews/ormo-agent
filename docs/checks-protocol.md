@@ -22,8 +22,10 @@ where null means present. `followRedirects` follows up to 5 hops.
 - Ping resolves and checks first, then runs the system `ping` against the numeric
   address. On Windows that's `-n 1 -w <ms>`. If ping is missing or not permitted, the
   result is `unavailable`.
-- SSL details come from the first verified TLS handshake with the target's own host:port,
-  not a redirect's.
+- SSL details come from the first verified TLS handshake on the first connection, which
+  is always to the target's own origin (keep-alives are off), and never from a redirect's.
+- A body cut short by the timeout or an error fails the check, even when the keyword
+  was already seen.
 
 **Error codes.** `timeout`, `refused`, `dns`, `tls`, `status`, `keyword`, `blocked`,
 `unreachable`, `unavailable`, `other`. `error` is a fixed, short message (max 160). It
@@ -65,8 +67,9 @@ Request, from 0.10.0 on, on every heartbeat:
 - Results go out oldest first, at most 50 per heartbeat. Each check queues at most 20.
   `dropped` on a check's next result counts the ones lost in between.
 - Results are kept for later on network errors, 429 and 5xx. They're held back for
-  5 s × 2^(n-1), up to 5 min, or longer if `Retry-After` says so. They're dropped on
-  400/413.
+  5 s × 2^(n-1), up to 5 min, or for as long as `Retry-After` asks (seconds or an HTTP
+  date), up to 1 h. They're dropped on 400/413. The backoff ends only when a heartbeat
+  carrying results goes through.
 - On 401/403 every check stops and queued results are dropped.
 
 Reply:
@@ -85,6 +88,9 @@ Reply:
 - The lease is measured from the reply's `Date` header, so a skewed agent clock doesn't
   stretch it. Without the header the agent uses its own clock. The lease is capped at
   1 h. A missing or past `leaseUntil` stops everything.
+- The lease is enforced by a timer and by the wall clock before every attempt. A machine
+  that slept past its lease stops on waking, rather than running out the rest of the
+  timer.
 - A reply without `checksV2` doesn't renew the lease. `checks: []` means run nothing.
 - A check keeps running while its generation and spec are unchanged, and restarts when
   either changes. New checks first run at a random point in min(interval, 60 s).
@@ -118,7 +124,13 @@ out at 35 s.
 - `lastRttMs` is the previous exchange's round trip, minus `heldMs` for a poll.
   `clockSynced` comes from adjtimex and is absent when unknown.
 - Canaries run every 60 s, in quarantine too: TCP 443 to 1.1.1.1 and 8.8.8.8, and HTTPS
-  to `<ORMO_URL>/healthz`. The poll carries the latest result of each.
+  to `<ORMO_URL>/healthz`. The Ormo canary uses the agent policy, because its URL comes
+  from the operator and may be loopback in local dev. The poll carries the latest result
+  of each.
+- `running` counts jobs received and not yet handed to the sender, including jobs
+  waiting for a slot. A slot is held until its result is handed off.
+- The probe takes no jobs until it has listed its own addresses. A later failed listing
+  keeps the last good list.
 - A job not started before `deadlineInMs` (measured from receipt) gets an `unavailable`
   result. A running job is cut off at its deadline.
 - Errors back off from 1 s to 30 s, with jitter. 401/403 waits about a minute.
@@ -132,16 +144,18 @@ out at 35 s.
 ```
 → `{ "acked": ["<jobId>", …] }`
 
-- Unacknowledged results are sent again, with backoff, for up to 2 minutes, so Ormo
-  dedups by `jobId`.
+- Up to 4 posts run at once, each with a 10 s limit. Fresh results never wait behind
+  retries. Each unacknowledged result is retried on its own backoff (1 s, doubling to
+  15 s) for up to 2 minutes, so Ormo dedups by `jobId`.
 - `queuedMs` is from receipt to start. `durationMs` is the run.
 
 `ormo-probe selftest` runs the canaries and a ping to 1.1.1.1, and fails if any of them
-fail or NTP says the clock is unsynchronised. It's for install scripts.
+fail, if the host's addresses can't be listed, or if NTP says the clock is
+unsynchronised. It's for install scripts.
 
 Hosting notes for `infra/probes`:
 - The probe lists its own addresses over netlink, so a systemd
   `RestrictAddressFamilies=` needs `AF_NETLINK` as well as `AF_INET AF_INET6`.
-  Without it, the probe logs a warning and doesn't exclude its own addresses.
+  Without it, the probe refuses to take jobs.
 - Ping runs unprivileged, so `net.ipv4.ping_group_range` must include the service's
   group.

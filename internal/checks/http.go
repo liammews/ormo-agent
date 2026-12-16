@@ -9,11 +9,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,35 +22,27 @@ var (
 	errBadRedirect      = errors.New("redirect to an unsupported URL")
 )
 
-// originAddr is the host:port the transport dials for u, to recognise the target's own
-// TLS handshake among redirects.
-func originAddr(u *url.URL) string {
-	port := u.Port()
-	if port == "" {
-		port = "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-	}
-	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
-}
-
 func (r *Runner) runHTTP(ctx context.Context, spec Spec) Outcome {
 	target, err := ParseHTTPTarget(spec.Target)
 	if err != nil {
 		return fail(ErrOther, "Invalid target: "+err.Error())
 	}
-	origin := originAddr(target)
-
+	// Keep-alives are off, so the first connection is the target's own origin; later
+	// ones are redirects. Only that first one's certificate is reported.
 	var (
-		sslMu sync.Mutex
-		ssl   *SSLInfo
+		sslMu  sync.Mutex
+		ssl    *SSLInfo
+		dialed atomic.Int32
 	)
 	transport := &http.Transport{
 		// Never an environment proxy: the guard must see the real destination.
-		Proxy:       nil,
-		DialContext: r.dial,
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialed.Add(1)
+			return r.dial(ctx, network, addr)
+		},
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			first := dialed.Add(1) == 1
 			raw, err := r.dial(ctx, network, addr)
 			if err != nil {
 				return nil, err
@@ -69,7 +61,7 @@ func (r *Runner) runHTTP(ctx context.Context, spec Spec) Outcome {
 				}
 				return nil, fmt.Errorf("%w: %w", errTLSHandshake, err)
 			}
-			if strings.EqualFold(addr, origin) {
+			if first {
 				state := conn.ConnectionState()
 				sslMu.Lock()
 				if ssl == nil && len(state.PeerCertificates) > 0 {
@@ -96,6 +88,10 @@ func (r *Runner) runHTTP(ctx context.Context, spec Spec) Outcome {
 			}
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return errBadRedirect
+			}
+			// Close the redirect's body now, so Go doesn't wait to drain a stalled one.
+			if req.Response != nil && req.Response.Body != nil {
+				_ = req.Response.Body.Close()
 			}
 			// Nothing about the previous hop goes to the next one.
 			req.URL.User = nil
@@ -141,7 +137,7 @@ func (r *Runner) runHTTP(ctx context.Context, spec Spec) Outcome {
 	// Without a keyword the body is never read: headers are enough.
 	if spec.Keyword != "" {
 		body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes))
-		if err != nil && len(body) == 0 {
+		if err != nil {
 			failed := classify(err, ctx)
 			out.ErrorCode, out.Error = failed.ErrorCode, "Reading the response failed"
 			if failed.ErrorCode == ErrTimeout {

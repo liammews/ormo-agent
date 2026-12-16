@@ -114,6 +114,47 @@ func TestHTTPStopsAfterHeadersWithoutKeyword(t *testing.T) {
 	}
 }
 
+func TestHTTPKeywordFailsOnTruncatedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("status: healthy"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	for _, mode := range []string{KeywordPresent, KeywordAbsent} {
+		s := httpSpec(srv.URL)
+		s.Keyword, s.KeywordMode, s.Timeout = "healthy", mode, time.Second
+		if mode == KeywordAbsent {
+			s.Keyword = "error"
+		}
+		if out := agentRunner().Run(context.Background(), s); out.OK || out.ErrorCode != ErrTimeout {
+			t.Errorf("%s: a body cut off by the timeout passed: %+v", mode, out)
+		}
+	}
+}
+
+func TestHTTPStalledRedirectBodyIsNotAwaited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/end" {
+			return
+		}
+		w.Header().Set("Location", "/end")
+		w.WriteHeader(http.StatusFound)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	started := time.Now()
+	s := httpSpec(srv.URL + "/start")
+	s.Timeout = 3 * time.Second
+	if out := agentRunner().Run(context.Background(), s); !out.OK || time.Since(started) > time.Second {
+		t.Fatalf("got %+v after %s", out, time.Since(started))
+	}
+}
+
 func TestHTTPRedirectHopsAreGuarded(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -343,6 +384,8 @@ func TestPingOutcomes(t *testing.T) {
 		{"windows reply", "windows", fakeExec{stdout: "Reply from 1.1.1.1: bytes=32 time<1ms TTL=57"}, true, ""},
 		{"windows unreachable exit 0", "windows", fakeExec{stdout: "Reply from 10.0.0.1: Destination host unreachable."}, false, ErrUnreachable},
 		{"windows timeout", "windows", fakeExec{stdout: "Request timed out.", err: exitErr}, false, ErrTimeout},
+		{"windows ipv6 reply", "windows", fakeExec{stdout: "Reply from 2606:4700:4700::1111: time=12ms"}, true, ""},
+		{"windows ipv6 unreachable", "windows", fakeExec{stdout: "Reply from fe80::1: Destination host unreachable."}, false, ErrUnreachable},
 	}
 	for _, c := range cases {
 		f := c.fake

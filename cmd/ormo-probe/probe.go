@@ -11,6 +11,7 @@ import (
 	mrand "math/rand/v2"
 	"net/http"
 	"net/netip"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -108,6 +109,9 @@ const (
 	canaryEvery       = time.Minute
 	selfAddrsEvery    = 5 * time.Minute
 	resultGrace       = 2 * time.Minute
+	maxPostsInFlight  = 4
+	postTimeout       = 10 * time.Second
+	selfRetry         = 10 * time.Second
 )
 
 // Tunable in tests.
@@ -116,30 +120,29 @@ var (
 	errorBackoffMax = 30 * time.Second
 	authBackoff     = time.Minute
 	resultRetryMin  = time.Second
+	resultRetryMax  = 15 * time.Second
 )
 
 type canary struct {
 	name string
 	spec checks.Spec
+	// Ormo's own health endpoint: configured by the operator, so it's checked with the
+	// agent policy (a local-dev ORMO_URL is loopback) rather than the job policy.
+	trusted bool
 }
 
 // canaries are TCP 443 to two public resolvers and HTTPS to Ormo's own /healthz (which
 // also exercises TLS verification, and so the clock). Without a base URL (selftest
-// with no ORMO_URL) the HTTPS canary is skipped.
+// with no ORMO_URL) the Ormo canary is skipped.
 func canaries(baseURL string) []canary {
 	list := []canary{
-		{"tcp-1.1.1.1", checks.Spec{Kind: checks.KindTCP, Target: "1.1.1.1:443", Timeout: 5 * time.Second}},
-		{"tcp-8.8.8.8", checks.Spec{Kind: checks.KindTCP, Target: "8.8.8.8:443", Timeout: 5 * time.Second}},
+		{name: "tcp-1.1.1.1", spec: checks.Spec{Kind: checks.KindTCP, Target: "1.1.1.1:443", Timeout: 5 * time.Second}},
+		{name: "tcp-8.8.8.8", spec: checks.Spec{Kind: checks.KindTCP, Target: "8.8.8.8:443", Timeout: 5 * time.Second}},
 	}
 	if baseURL != "" {
-		list = append(list, canary{"https-ormo", checks.Spec{Kind: checks.KindHTTP, Target: baseURL + "/healthz", Timeout: 10 * time.Second}})
+		list = append(list, canary{name: "https-ormo", spec: checks.Spec{Kind: checks.KindHTTP, Target: baseURL + "/healthz", Timeout: 10 * time.Second}, trusted: true})
 	}
 	return list
-}
-
-type pendingResult struct {
-	res     jobResult
-	expires time.Time
 }
 
 type httpStatusError struct{ status int }
@@ -149,44 +152,59 @@ func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.statu
 type probe struct {
 	cfg    config
 	client *http.Client
-	// Builds the runner for the probe's current addresses; tests swap it.
+	// Builds the job runner for the probe's own addresses, and lists them; tests swap both.
 	newRunner func(self []netip.Addr) *checks.Runner
+	selfAddrs func() ([]netip.Addr, error)
 	runner    atomic.Pointer[checks.Runner]
 	sem       chan struct{}
-	running   atomic.Int32
-	lastRtt   atomic.Int64
-	canaries  atomic.Pointer[[]canaryResult]
-	results   chan jobResult
-	jobs      sync.WaitGroup
+	// Jobs received and not yet handed to the sender, waiting for a slot included.
+	inflight atomic.Int32
+	lastRtt  atomic.Int64
+	canaries atomic.Pointer[[]canaryResult]
+	results  chan jobResult
+	jobs     sync.WaitGroup
 }
 
 func externalRunner(self []netip.Addr) *checks.Runner {
 	return &checks.Runner{Policy: checks.ExternalPolicy(self), UserAgent: checks.ExternalUserAgent}
 }
 
+var trustedRunner = &checks.Runner{Policy: checks.AgentPolicy(), UserAgent: "ormo-probe/" + version}
+
 func newProbe(cfg config) *probe {
 	p := &probe{
 		cfg:       cfg,
 		client:    &http.Client{Timeout: pollTimeout},
 		newRunner: externalRunner,
+		selfAddrs: checks.SelfAddrs,
 		sem:       make(chan struct{}, cfg.concurrency),
-		results:   make(chan jobResult, 4*cfg.concurrency),
+		results:   make(chan jobResult, cfg.concurrency),
 	}
 	p.lastRtt.Store(-1)
 	return p
 }
 
-func (p *probe) refreshSelf() {
-	self, err := checks.SelfAddrs()
-	if err != nil {
-		log.Printf("couldn't list this host's addresses (%v); they aren't excluded from checks", err)
+// refreshSelf rebuilds the job runner for the host's current addresses. A failed or
+// empty listing keeps the previous runner.
+func (p *probe) refreshSelf() bool {
+	self, err := p.selfAddrs()
+	if err != nil || len(self) == 0 {
+		log.Printf("couldn't list this host's addresses (%v); keeping the previous list", err)
+		return false
 	}
 	p.runner.Store(p.newRunner(self))
+	return true
 }
 
-// Run polls until ctx ends, then gives in-flight results a few seconds to go out.
+// Run polls until ctx ends, then gives in-flight results a few seconds to go out. It
+// takes no jobs until it knows its own addresses, which jobs must never reach.
 func (p *probe) Run(ctx context.Context) {
-	p.refreshSelf()
+	for !p.refreshSelf() {
+		log.Printf("not taking jobs until this host's addresses can be listed (systemd units need AF_NETLINK)")
+		if !sleepCtx(ctx, selfRetry) {
+			return
+		}
+	}
 	sendCtx, stopSending := context.WithCancel(context.Background())
 	sent := make(chan struct{})
 	go func() { p.sendResults(sendCtx); close(sent) }()
@@ -194,11 +212,9 @@ func (p *probe) Run(ctx context.Context) {
 
 	p.pollLoop(ctx)
 
+	deadline := time.AfterFunc(5*time.Second, stopSending)
+	defer deadline.Stop()
 	p.jobs.Wait()
-	go func() {
-		time.Sleep(5 * time.Second)
-		stopSending()
-	}()
 	close(p.results)
 	<-sent
 	stopSending()
@@ -239,8 +255,12 @@ func runCanaries(ctx context.Context, r *checks.Runner, list []canary) []canaryR
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			runner := r
+			if c.trusted {
+				runner = trustedRunner
+			}
 			at := time.Now().UTC()
-			o := r.Run(ctx, c.spec)
+			o := runner.Run(ctx, c.spec)
 			out[i] = canaryResult{Name: c.name, OK: o.OK, ResponseMs: o.ResponseMs, ErrorCode: o.ErrorCode, Error: o.Error, CheckedAt: at.Format(time.RFC3339Nano)}
 		}()
 	}
@@ -304,7 +324,7 @@ func (p *probe) poll(ctx context.Context) (*pollResponse, error) {
 		Version:     version,
 		SentAt:      time.Now().UTC().Format(time.RFC3339Nano),
 		ClockSynced: clockSynced(),
-		Running:     int(p.running.Load()),
+		Running:     int(p.inflight.Load()),
 		Capacity:    p.cfg.concurrency,
 	}
 	if rtt := p.lastRtt.Load(); rtt >= 0 {
@@ -361,33 +381,35 @@ func (p *probe) post(ctx context.Context, path string, body, into any, limit int
 func (p *probe) dispatch(ctx context.Context, j job, received time.Time) {
 	deadline := received.Add(time.Duration(j.DeadlineInMs) * time.Millisecond)
 	p.jobs.Add(1)
+	p.inflight.Add(1)
 	go func() {
 		defer p.jobs.Done()
+		defer p.inflight.Add(-1)
 		res := jobResult{JobID: j.JobID, RoundID: j.RoundID, CheckID: j.CheckID, Generation: j.Generation, Attempt: j.Attempt}
 		jobCtx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
+		busy := func() {
+			res.ErrorCode, res.Error = checks.ErrUnavailable, "Probe was too busy to run this in time"
+			res.QueuedMs = time.Since(received).Milliseconds()
+			p.handOff(ctx, res)
+		}
 		select {
 		case p.sem <- struct{}{}:
 		case <-jobCtx.Done():
-			if ctx.Err() != nil {
-				return
+			if ctx.Err() == nil {
+				busy()
 			}
-			res.ErrorCode, res.Error = checks.ErrUnavailable, "Probe was too busy to run this in time"
-			res.QueuedMs = time.Since(received).Milliseconds()
-			p.results <- res
 			return
 		}
+		// The slot is held until the result is handed to the sender, so a stalled
+		// sender shows up as a full probe rather than piling up finished jobs.
+		defer func() { <-p.sem }()
 		if jobCtx.Err() != nil {
-			<-p.sem
-			if ctx.Err() != nil {
-				return
+			if ctx.Err() == nil {
+				busy()
 			}
-			res.ErrorCode, res.Error = checks.ErrUnavailable, "Probe was too busy to run this in time"
-			res.QueuedMs = time.Since(received).Milliseconds()
-			p.results <- res
 			return
 		}
-		p.running.Add(1)
 		started := time.Now()
 		out := p.runner.Load().Run(jobCtx, checks.Spec{
 			Kind:             j.Spec.Kind,
@@ -398,8 +420,6 @@ func (p *probe) dispatch(ctx context.Context, j job, received time.Time) {
 			KeywordMode:      j.Spec.KeywordMode,
 			FollowRedirects:  j.Spec.FollowRedirects,
 		})
-		p.running.Add(-1)
-		<-p.sem
 		if ctx.Err() != nil {
 			return
 		}
@@ -410,24 +430,49 @@ func (p *probe) dispatch(ctx context.Context, j job, received time.Time) {
 			na := out.SSL.NotAfter.UTC().Format(time.RFC3339)
 			res.SSLNotAfter, res.SSLIssuer, res.SSLFingerprint = &na, out.SSL.Issuer, out.SSL.Fingerprint
 		}
-		p.results <- res
+		p.handOff(ctx, res)
 	}()
 }
 
-// sendResults posts results as they arrive. Unacknowledged ones are sent again (Ormo
-// dedups by job id) until a couple of minutes past their deadline.
+func (p *probe) handOff(ctx context.Context, res jobResult) {
+	select {
+	case p.results <- res:
+	case <-ctx.Done():
+	}
+}
+
+type outgoing struct {
+	res      jobResult
+	expires  time.Time
+	nextTry  time.Time
+	backoff  time.Duration
+	inFlight bool
+}
+
+type postOutcome struct {
+	ids   []string
+	acked map[string]bool
+	err   error
+}
+
+// sendResults posts results as soon as they arrive, up to maxPostsInFlight posts at
+// once, each bounded by postTimeout. A result that isn't acknowledged is retried with
+// its own backoff (Ormo dedups by job id) until a couple of minutes have passed; fresh
+// results never wait behind those retries.
 func (p *probe) sendResults(ctx context.Context) {
-	pending := map[string]pendingResult{}
-	var order []string
-	retryAt := time.Time{}
-	retryWait := resultRetryMin
+	pending := map[string]*outgoing{}
+	done := make(chan postOutcome, maxPostsInFlight)
+	posts := 0
 	open := true
-	for open || len(pending) > 0 {
-		var timer <-chan time.Time
-		var t *time.Timer
-		if len(pending) > 0 {
-			t = time.NewTimer(max(time.Until(retryAt), 0))
-			timer = t.C
+	for open || len(pending) > 0 || posts > 0 {
+		now := time.Now()
+		p.startPosts(ctx, pending, &posts, done, now)
+
+		var wake <-chan time.Time
+		var timer *time.Timer
+		if next, ok := nextDue(pending); ok && posts < maxPostsInFlight {
+			timer = time.NewTimer(max(time.Until(next), 0))
+			wake = timer.C
 		}
 		var in <-chan jobResult
 		if open {
@@ -435,6 +480,9 @@ func (p *probe) sendResults(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
 			if len(pending) > 0 {
 				log.Printf("stopping with %d results not acknowledged", len(pending))
 			}
@@ -442,72 +490,89 @@ func (p *probe) sendResults(ctx context.Context) {
 		case res, ok := <-in:
 			if !ok {
 				open = false
-				continue
+				break
 			}
-			pending[res.JobID] = pendingResult{res: res, expires: time.Now().Add(resultGrace)}
-			order = append(order, res.JobID)
-			// Gather whatever else is ready, then send at once.
-			for more := true; more && len(order) < maxResultsPerPost; {
-				select {
-				case r, ok := <-p.results:
-					if !ok {
-						open, more = false, false
-						break
-					}
-					pending[r.JobID] = pendingResult{res: r, expires: time.Now().Add(resultGrace)}
-					order = append(order, r.JobID)
-				default:
-					more = false
+			now := time.Now()
+			pending[res.JobID] = &outgoing{res: res, expires: now.Add(resultGrace), nextTry: now, backoff: resultRetryMin}
+		case out := <-done:
+			posts--
+			if out.err != nil {
+				log.Printf("sending %d results failed: %v", len(out.ids), out.err)
+			}
+			for _, id := range out.ids {
+				o, ok := pending[id]
+				if !ok {
+					continue
+				}
+				if out.acked[id] {
+					delete(pending, id)
+					continue
+				}
+				o.inFlight = false
+				o.nextTry = time.Now().Add(jitter(o.backoff))
+				o.backoff = min(o.backoff*2, resultRetryMax)
+			}
+		case <-wake:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+}
+
+func nextDue(pending map[string]*outgoing) (time.Time, bool) {
+	var next time.Time
+	found := false
+	for _, o := range pending {
+		if !o.inFlight && (!found || o.nextTry.Before(next)) {
+			next, found = o.nextTry, true
+		}
+	}
+	return next, found
+}
+
+// startPosts sends whatever is due, oldest-due first, in batches of up to 50.
+func (p *probe) startPosts(ctx context.Context, pending map[string]*outgoing, posts *int, done chan<- postOutcome, now time.Time) {
+	for id, o := range pending {
+		if !o.inFlight && now.After(o.expires) {
+			delete(pending, id)
+			log.Printf("gave up sending the result of job %s", id)
+		}
+	}
+	for *posts < maxPostsInFlight {
+		var due []*outgoing
+		for _, o := range pending {
+			if !o.inFlight && !o.nextTry.After(now) {
+				due = append(due, o)
+			}
+		}
+		if len(due) == 0 {
+			return
+		}
+		sort.Slice(due, func(i, j int) bool { return due[i].nextTry.Before(due[j].nextTry) })
+		if len(due) > maxResultsPerPost {
+			due = due[:maxResultsPerPost]
+		}
+		batch := make([]jobResult, len(due))
+		ids := make([]string, len(due))
+		for i, o := range due {
+			o.inFlight = true
+			batch[i], ids[i] = o.res, o.res.JobID
+		}
+		*posts++
+		go func() {
+			postCtx, cancel := context.WithTimeout(ctx, postTimeout)
+			defer cancel()
+			var resp resultsResponse
+			elapsed, err := p.post(postCtx, "/v1/probe/results", resultsRequest{ProbeID: p.cfg.probeID, Results: batch}, &resp, 64*1024)
+			acked := map[string]bool{}
+			if err == nil {
+				p.lastRtt.Store(elapsed.Milliseconds())
+				for _, id := range resp.Acked {
+					acked[id] = true
 				}
 			}
-			retryAt = time.Time{}
-		case <-timer:
-		}
-		if t != nil {
-			t.Stop()
-		}
-		if len(pending) == 0 || time.Now().Before(retryAt) {
-			continue
-		}
-		now := time.Now()
-		batch := make([]jobResult, 0, maxResultsPerPost)
-		kept := order[:0]
-		for _, id := range order {
-			pr, ok := pending[id]
-			if !ok {
-				continue
-			}
-			if now.After(pr.expires) {
-				delete(pending, id)
-				log.Printf("gave up sending the result of job %s", id)
-				continue
-			}
-			kept = append(kept, id)
-			if len(batch) < maxResultsPerPost {
-				batch = append(batch, pr.res)
-			}
-		}
-		order = kept
-		if len(batch) == 0 {
-			continue
-		}
-		var resp resultsResponse
-		elapsed, err := p.post(ctx, "/v1/probe/results", resultsRequest{ProbeID: p.cfg.probeID, Results: batch}, &resp, 64*1024)
-		if err != nil {
-			log.Printf("sending %d results failed: %v", len(batch), err)
-			retryAt = time.Now().Add(jitter(retryWait))
-			retryWait = min(retryWait*2, 15*time.Second)
-			continue
-		}
-		p.lastRtt.Store(elapsed.Milliseconds())
-		for _, id := range resp.Acked {
-			delete(pending, id)
-		}
-		retryWait = resultRetryMin
-		retryAt = time.Time{}
-		if len(pending) > 0 {
-			// Some weren't acknowledged (or didn't fit): try those again shortly.
-			retryAt = time.Now().Add(resultRetryMin)
-		}
+			done <- postOutcome{ids: ids, acked: acked, err: err}
+		}()
 	}
 }

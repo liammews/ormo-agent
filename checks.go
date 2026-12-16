@@ -25,6 +25,7 @@ const (
 	maxCheckInterval       = 24 * time.Hour
 	maxFirstRunDelay       = time.Minute
 	maxDeliveryBackoff     = 5 * time.Minute
+	maxRetryAfter          = time.Hour
 )
 
 // How long after a failure the one local re-check runs; tests shorten it.
@@ -61,6 +62,9 @@ type CheckRunner struct {
 	active   map[string]runningCheck
 	leaseGen uint64
 	lease    *time.Timer
+	// The lease's end by the wall clock. The timer runs on the monotonic clock, which
+	// stops while a machine sleeps; this catches a lease that ended during sleep.
+	leaseEnd time.Time
 	queues   map[string]*resultQueue
 	queued   int
 	// Results wait until then after failed deliveries.
@@ -222,6 +226,7 @@ func (r *CheckRunner) Apply(a *CheckAssignment, lease time.Duration) {
 		r.lease.Stop()
 	}
 	r.lease = time.AfterFunc(lease, func() { r.expire(gen) })
+	r.leaseEnd = r.now().Round(0).Add(lease)
 }
 
 func (r *CheckRunner) expire(gen uint64) {
@@ -233,8 +238,21 @@ func (r *CheckRunner) expire(gen uint64) {
 	r.stopAllLocked("the check assignment's lease ran out without renewal")
 }
 
+// leaseHolds reports whether the lease is still current by the wall clock, and stops
+// everything if it isn't.
+func (r *CheckRunner) leaseHolds() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.now().Round(0).Before(r.leaseEnd) {
+		return true
+	}
+	r.stopAllLocked("the check assignment's lease ran out (the machine may have been asleep)")
+	return false
+}
+
 func (r *CheckRunner) stopAllLocked(reason string) {
 	r.leaseGen++
+	r.leaseEnd = time.Time{}
 	if r.lease != nil {
 		r.lease.Stop()
 		r.lease = nil
@@ -303,6 +321,9 @@ func recheckable(code string) bool {
 // runOnce is one run: an attempt and, if it failed, one re-check 2 seconds later. A
 // run cut short (lease over, check changed, agent stopping) reports nothing.
 func (r *CheckRunner) runOnce(ctx context.Context, c AssignedCheck, spec checks.Spec) {
+	if !r.leaseHolds() {
+		return
+	}
 	seq := r.seq.Add(1)
 	at := r.now()
 	out := r.run(ctx, spec)
@@ -315,12 +336,12 @@ func (r *CheckRunner) runOnce(ctx context.Context, c AssignedCheck, spec checks.
 			return
 		case <-t.C:
 		}
+		if !r.leaseHolds() {
+			return
+		}
 		at = r.now()
 		out = r.run(ctx, spec)
 		retried = true
-	}
-	if ctx.Err() != nil {
-		return
 	}
 	res := CheckResult{
 		ID:         c.ID,
@@ -339,12 +360,17 @@ func (r *CheckRunner) runOnce(ctx context.Context, c AssignedCheck, spec checks.
 		na := out.SSL.NotAfter.UTC().Format(time.RFC3339)
 		res.SSLNotAfter, res.SSLIssuer, res.SSLFingerprint = &na, out.SSL.Issuer, out.SSL.Fingerprint
 	}
-	r.push(res)
+	r.push(ctx, res)
 }
 
-func (r *CheckRunner) push(res CheckResult) {
+// push queues a result unless its run was cancelled. The check is under the lock
+// Revoke and expiry cancel under, so a result can't slip in after a 401 cleared the queue.
+func (r *CheckRunner) push(ctx context.Context, res CheckResult) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	r.addLocked(res)
 }
 
@@ -417,8 +443,8 @@ func (r *CheckRunner) Take(limit int) []CheckResult {
 }
 
 // Return puts back results whose heartbeat didn't get through, and backs off: the
-// next results wait min(5 s × 2^(failures-1), 5 min), or longer if Ormo's
-// Retry-After says so.
+// next results wait min(5 s × 2^(failures-1), 5 min), or as long as Ormo's
+// Retry-After asks (up to an hour) if that's longer.
 func (r *CheckRunner) Return(results []CheckResult, retryAfter time.Duration) {
 	if len(results) == 0 {
 		return
@@ -430,11 +456,11 @@ func (r *CheckRunner) Return(results []CheckResult, retryAfter time.Duration) {
 	}
 	r.failures++
 	backoff := 5 * time.Second << min(r.failures-1, 10)
-	backoff = max(min(backoff, maxDeliveryBackoff), min(retryAfter, maxDeliveryBackoff))
+	backoff = max(min(backoff, maxDeliveryBackoff), min(retryAfter, maxRetryAfter))
 	r.holdUntil = r.now().Add(backoff)
 }
 
-// Delivered ends any back-off.
+// Delivered ends any back-off; call it only when results went through.
 func (r *CheckRunner) Delivered() {
 	r.mu.Lock()
 	defer r.mu.Unlock()

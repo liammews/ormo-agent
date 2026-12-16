@@ -77,7 +77,10 @@ func (r *Runner) runPing(ctx context.Context, spec Spec, timeout time.Duration) 
 	replied := err == nil
 	if goos == "windows" {
 		// Windows ping exits 0 for "Destination host unreachable" replies from a router.
-		replied = err == nil && strings.Contains(combined, "ttl=")
+		// IPv4 replies carry TTL=; IPv6 replies ("Reply from ::1: time<1ms") only a time.
+		_, timed := ParsePingMs(stdout)
+		replied = err == nil && !strings.Contains(combined, "unreachable") &&
+			(strings.Contains(combined, "ttl=") || timed)
 	}
 	if replied {
 		if n, ok := ParsePingMs(stdout); ok {

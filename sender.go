@@ -15,7 +15,7 @@ import (
 type ingestHTTPError struct {
 	Status int
 	Body   string
-	// From a Retry-After header in seconds, if any.
+	// From a Retry-After header, if any.
 	RetryAfter time.Duration
 }
 
@@ -138,10 +138,13 @@ func decodeReply(resp *http.Response) (*HeartbeatReply, error) {
 	return &reply, nil
 }
 
+// parseRetryAfter reads seconds or an HTTP date.
 func parseRetryAfter(v string) time.Duration {
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		return 0
+	if n, err := strconv.Atoi(v); err == nil {
+		return max(time.Duration(n)*time.Second, 0)
 	}
-	return time.Duration(n) * time.Second
+	if t, err := http.ParseTime(v); err == nil {
+		return max(time.Until(t), 0)
+	}
+	return 0
 }

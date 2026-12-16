@@ -12,12 +12,13 @@ import (
 // selftest runs the canaries and a ping under the probe's own policy, for the install
 // script's smoke test. It needs no token.
 func selftest(ctx context.Context, out io.Writer, baseURL string) bool {
+	ok := true
 	self, err := checks.SelfAddrs()
-	if err != nil {
-		fmt.Fprintf(out, "warning: couldn't list this host's addresses: %v\n", err)
+	if err != nil || len(self) == 0 {
+		fmt.Fprintf(out, "self-addresses    -        FAIL: couldn't list this host's addresses (%v); the probe won't take jobs\n", err)
+		ok = false
 	}
 	r := externalRunner(self)
-	ok := true
 	report := func(name string, o checks.Outcome) {
 		status := "ok"
 		if !o.OK {

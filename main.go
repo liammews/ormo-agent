@@ -46,7 +46,11 @@ func main() {
 		saveEndpoint(cfg.StateDir, cfg.Endpoint)
 		exe, _ := os.Executable()
 		fmt.Printf("Enrolled. The token is saved in %s (readable by this user only).\n", tokenPath(cfg.StateDir))
-		fmt.Printf("Start the agent with:\n  %q -endpoint %q -state-dir %q\n", exe, cfg.Endpoint, cfg.StateDir)
+		noChecks := ""
+		if cfg.NoChecks {
+			noChecks = " -no-checks"
+		}
+		fmt.Printf("Start the agent with:\n  %q -endpoint %q -state-dir %q%s\n", exe, cfg.Endpoint, cfg.StateDir, noChecks)
 		return
 	case cfg.ServiceAction == "":
 		// Running: make sure there's a token, enrolling with an install code if

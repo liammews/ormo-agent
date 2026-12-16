@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -90,6 +92,7 @@ func startProbe(t *testing.T, ormo *fakeOrmo, token string) (context.CancelFunc,
 	srv := httptest.NewServer(ormo)
 	t.Cleanup(srv.Close)
 	p := newProbe(config{baseURL: srv.URL, probeID: "lon-1", token: token, concurrency: 2})
+	p.selfAddrs = func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil }
 	// Tests reach local servers, which the external policy refuses.
 	p.newRunner = func([]netip.Addr) *checks.Runner { return &checks.Runner{Policy: checks.AgentPolicy()} }
 	ctx, cancel := context.WithCancel(context.Background())
@@ -254,6 +257,88 @@ func TestProbeReportsJobsItCouldNotStartInTime(t *testing.T) {
 	// Concurrency 2: two run and hit the deadline, the third never gets a slot.
 	if codes[checks.ErrTimeout] != 2 || codes[checks.ErrUnavailable] != 1 {
 		t.Fatalf("codes %v", codes)
+	}
+}
+
+// Fresh results go out even while older ones keep failing to be acknowledged.
+func TestProbeFreshResultsDontWaitBehindRetries(t *testing.T) {
+	var mu sync.Mutex
+	acks := 0
+	ormo := &fakeOrmo{
+		pollReply: func(n int) (int, any) {
+			if n <= 3 {
+				return 200, pollResponse{Jobs: []job{{JobID: fmt.Sprintf("job_%d", n), CheckID: "chk", Spec: jobSpec{Kind: "tcp", Target: "127.0.0.1:1"}, TimeoutMs: 1000, DeadlineInMs: 3000}}}
+			}
+			return idle(n)
+		},
+		ackReply: func(n int, req resultsRequest) (int, any) {
+			// job_1 is never acknowledged; everything else is.
+			ids := []string{}
+			for _, r := range req.Results {
+				if r.JobID != "job_1" {
+					ids = append(ids, r.JobID)
+					mu.Lock()
+					acks++
+					mu.Unlock()
+				}
+			}
+			return 200, resultsResponse{Acked: ids}
+		},
+	}
+	startProbe(t, ormo, "prb_test")
+	eventually(t, "job_2 and job_3 acknowledged", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return acks >= 2
+	})
+	time.Sleep(150 * time.Millisecond)
+	_, posts := ormo.snapshot()
+	retries := 0
+	for _, p := range posts {
+		for _, r := range p.Results {
+			if r.JobID == "job_1" {
+				retries++
+			}
+		}
+	}
+	// Backoff from 20 ms doubling: a handful of tries, not one per post.
+	if retries < 2 || retries > 6 {
+		t.Fatalf("job_1 sent %d times", retries)
+	}
+}
+
+func TestProbeWaitsForItsOwnAddresses(t *testing.T) {
+	ormo := &fakeOrmo{pollReply: idle}
+	srv := httptest.NewServer(ormo)
+	defer srv.Close()
+	p := newProbe(config{baseURL: srv.URL, probeID: "lon-1", token: "prb_test", concurrency: 1})
+	p.selfAddrs = func() ([]netip.Addr, error) { return nil, errors.New("netlink not allowed") }
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	p.Run(ctx)
+	if polls, _ := ormo.snapshot(); len(polls) != 0 {
+		t.Fatalf("polled %d times without knowing its own addresses", len(polls))
+	}
+	// A later failure keeps the last good list.
+	good := netip.MustParseAddr("203.0.114.9")
+	p.selfAddrs = func() ([]netip.Addr, error) { return []netip.Addr{good}, nil }
+	if !p.refreshSelf() {
+		t.Fatal("refresh failed")
+	}
+	p.selfAddrs = func() ([]netip.Addr, error) { return nil, errors.New("gone") }
+	p.refreshSelf()
+	if out := p.runner.Load().Run(context.Background(), checks.Spec{Kind: "tcp", Target: "203.0.114.9:443"}); out.ErrorCode != checks.ErrBlocked {
+		t.Fatalf("own address not blocked after a failed refresh: %+v", out)
+	}
+}
+
+func TestOrmoCanaryUsesTrustedPolicy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	list := canaries(srv.URL)
+	out := runCanaries(context.Background(), externalRunner(nil), list[2:])
+	if !out[0].OK {
+		t.Fatalf("local Ormo canary: %+v", out[0])
 	}
 }
 

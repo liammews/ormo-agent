@@ -6,6 +6,7 @@ PROBE_TARGETS := linux/amd64 linux/arm64
 VERSION := $(shell sed -n 's/^const AgentVersion = "\(.*\)"$$/\1/p' types.go)
 PROBE_LDFLAGS := -s -w -X main.version=$(VERSION)
 
+.DEFAULT_GOAL := build
 .PHONY: build release vet clean version-check
 
 version-check:

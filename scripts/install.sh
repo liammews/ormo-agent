@@ -120,7 +120,8 @@ mv "$TMP_FILE" "$TARGET"
 # service is removed so a rejected code leaves it running.
 echo "==> Enrolling"
 if [ "$NO_SERVICE" = "1" ]; then
-  ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -enrol
+  # shellcheck disable=SC2086 # NO_CHECKS is empty or one flag
+  ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" $NO_CHECKS -enrol
   exit 0
 fi
 ORMO_INSTALL_CODE="$CODE" ORMO_TOKEN="$TOKEN" "$TARGET" -endpoint "$ENDPOINT" -enrol >/dev/null

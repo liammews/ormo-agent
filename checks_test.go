@@ -107,6 +107,31 @@ func TestRenewalKeepsChecksAndGenerationRestarts(t *testing.T) {
 	}
 }
 
+// The lease timer stops while a machine sleeps; the wall clock catches it.
+func TestLeaseEndsByWallClockAfterSleep(t *testing.T) {
+	f := newFake()
+	r := newCheckRunner(context.Background(), f.run)
+	defer r.Stop()
+	now := time.Now()
+	r.now = func() time.Time { return now }
+	r.Apply(&CheckAssignment{Checks: []AssignedCheck{tcpCheck("chk_a", 1, "a:1")}}, time.Hour)
+	waitFor(t, "first run", func() bool { return f.count("a:1") == 1 })
+	now = now.Add(2 * time.Hour)
+	if r.leaseHolds() || r.Running() != 0 {
+		t.Fatal("ran past the lease's wall-clock end")
+	}
+}
+
+func TestResultFromCancelledRunIsNotQueued(t *testing.T) {
+	r := newCheckRunner(context.Background(), newFake().run)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r.push(ctx, queuedResult("chk_a", 1))
+	if r.Take(50) != nil {
+		t.Fatal("queued a result after its run was cancelled")
+	}
+}
+
 func TestCheckLeaseUsesServerClock(t *testing.T) {
 	server := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 	skewedLocal := server.Add(2 * time.Hour)
@@ -184,10 +209,10 @@ func TestResultQueueIsPerCheckAndReportsDrops(t *testing.T) {
 	var seq uint64
 	for i := 0; i < maxQueuedPerCheck+5; i++ {
 		seq++
-		r.push(queuedResult("chk_busy", seq))
+		r.push(context.Background(), queuedResult("chk_busy", seq))
 		if i%5 == 0 {
 			seq++
-			r.push(queuedResult("chk_quiet", seq))
+			r.push(context.Background(), queuedResult("chk_quiet", seq))
 		}
 	}
 	first := r.Take(10)
@@ -225,7 +250,7 @@ func TestReturnBacksOffAndKeepsDropCounts(t *testing.T) {
 	now := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 	r := newCheckRunner(context.Background(), newFake().run)
 	r.now = func() time.Time { return now }
-	r.push(queuedResult("chk_a", 1))
+	r.push(context.Background(), queuedResult("chk_a", 1))
 	batch := r.Take(50)
 	batch[0].Dropped = 2
 	r.Return(batch, 0)
@@ -244,10 +269,10 @@ func TestReturnBacksOffAndKeepsDropCounts(t *testing.T) {
 	}
 	now = now.Add(time.Second)
 	third := r.Take(50)
-	r.Return(third, 2*time.Minute)
-	now = now.Add(time.Minute)
+	r.Return(third, 10*time.Minute)
+	now = now.Add(9 * time.Minute)
 	if r.Take(50) != nil {
-		t.Fatal("Retry-After ignored")
+		t.Fatal("Retry-After ignored or capped")
 	}
 	now = now.Add(time.Minute)
 	got := r.Take(50)
