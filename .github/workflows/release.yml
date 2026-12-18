@@ -21,8 +21,10 @@ jobs:
           go-version-file: go.mod
       - name: Cross-compile
         run: make release
-      - name: Bundle installer and notices
-        run: cp scripts/install.sh THIRD_PARTY_LICENSES.txt LICENSE dist/
+      # The installer isn't bundled: each Ormo server serves its own at /install.sh and
+      # /install.ps1, pinned to the release it hands out.
+      - name: Bundle notices
+        run: cp THIRD_PARTY_LICENSES.txt LICENSE dist/
       # Anyone can check a binary came from this repo and workflow:
       #   gh attestation verify ormo-agent-linux-amd64 --repo liammews/ormo-agent
       - name: Attest build provenance
@@ -36,7 +38,6 @@ jobs:
           files: |
             dist/ormo-*
             dist/checksums.txt
-            dist/install.sh
             dist/THIRD_PARTY_LICENSES.txt
             dist/LICENSE
 
