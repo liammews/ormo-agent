@@ -77,7 +77,17 @@ The Windows binaries aren't code-signed yet, so Microsoft Defender SmartScreen m
 about them if you download one in a browser. The install command downloads it with
 PowerShell and checks its SHA-256, like the Linux and macOS ones.
 
-The installer is [`scripts/install.sh`](scripts/install.sh) if you'd like to read it first.
+The install command fetches its installer from your Ormo server (`/install.sh` on Linux
+and macOS, `/install.ps1` on Windows), not from this repo. Ormo writes it for the agent
+release it hands out, with each binary's SHA-256 pinned inside, so it always matches the
+version your server expects. To read it before you run it, open that address in a
+browser, or save it first:
+
+```sh
+curl -fsSL https://<your Ormo address>/install.sh -o install.sh
+less install.sh
+sh install.sh --code <install code>
+```
 
 ### Where the token is kept
 
