@@ -26,7 +26,7 @@ It runs on **Linux**, **macOS** and **Windows** (amd64 and arm64).
 | Memory | Used, available, cache, swap |
 | Disks | Each mount's size, usage and read / write rate |
 | Network | Receive and send rates and totals |
-| GPU | Name, utilisation, temperature, power and memory (NVIDIA via `nvidia-smi`, Apple via `ioreg`) |
+| GPU | Name, utilisation, temperature, power and memory, where the GPU reports them. NVIDIA via `nvidia-smi` (Linux and Windows); AMD (`amdgpu`) and Intel (`i915`, `xe`) on Linux from `/sys/class/drm`; Apple Silicon via `ioreg`. Intel utilisation is how much of the time the GPU was awake; Intel power isn't read, and Intel memory and temperature only on Arc cards using `xe`. Apple's memory is what the GPU has in use out of system RAM |
 | Processes | The busiest processes: name, PID, CPU and memory. **Never their command lines.** |
 | Services | Recognised AI and infrastructure processes (Ollama, LM Studio, coding agents, n8n…) grouped by name, with their resource use |
 | Containers | Docker containers: name, image, state, health, CPU, memory, network, ports |

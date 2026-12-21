@@ -4,6 +4,6 @@ package main
 
 import "context"
 
-func collectPlatformTelemetry(_ context.Context, _ string, _ uint64) PlatformTelemetry {
+func (c *Collector) collectPlatformTelemetry(_ context.Context, _ string, _ uint64) PlatformTelemetry {
 	return PlatformTelemetry{}
 }
