@@ -4,11 +4,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os/exec"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +15,7 @@ import (
 // collectPlatformTelemetry isolates macOS / Apple Silicon GPU and thermal collection.
 // Uses pure-Go probes + gopsutil/v4's purego IOHIDEventSystemClient reader so
 // cross-compilation from Linux (`CGO_ENABLED=0 GOOS=darwin GOARCH=arm64`) works without cgo or sudo.
-func collectPlatformTelemetry(ctx context.Context, cpuModel string, totalMemBytes uint64) PlatformTelemetry {
+func (c *Collector) collectPlatformTelemetry(ctx context.Context, cpuModel string, totalMemBytes uint64) PlatformTelemetry {
 	cpuTemp, gpuTemp := readDarwinTemps(ctx)
 	gpu := readDarwinGPU(ctx, cpuModel, totalMemBytes)
 	if gpu != nil && gpuTemp != nil {
@@ -87,63 +84,19 @@ func readDarwinTemps(ctx context.Context) (cpuTempC *float64, gpuTempC *float64)
 	return cpuTempC, gpuTempC
 }
 
-var (
-	reDeviceUtil   = regexp.MustCompile(`"Device Utilization %"\s*=\s*(\d+)`)
-	reModelName    = regexp.MustCompile(`"model"\s*=\s*<"([^"]+)">`)
-	reGPUCoreCount = regexp.MustCompile(`"gpu-core-count"\s*=\s*(\d+)`)
-	reInUseSysMem  = regexp.MustCompile(`"In use system memory"\s*=\s*(\d+)`)
-	reAllocSysMem  = regexp.MustCompile(`"Alloc system memory"\s*=\s*(\d+)`)
-)
-
 func readDarwinGPU(ctx context.Context, cpuModel string, totalMemBytes uint64) *GPUSample {
 	cctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
 
-	// IOAccelerator exposes Apple Silicon GPU performance & memory statistics without root privileges.
-	cmd := exec.CommandContext(cctx, "ioreg", "-r", "-d", "1", "-c", "IOAccelerator")
+	// IOAccelerator exposes Apple Silicon GPU performance & memory statistics without
+	// root privileges. -w 0 stops ioreg cutting long lines (PerformanceStatistics is
+	// one) at 80 columns.
+	cmd := exec.CommandContext(cctx, "ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator")
 	raw, err := cmd.Output()
 	if err != nil {
 		return fallbackAppleSiliconGPU(cpuModel)
 	}
-
-	text := string(raw)
-	name := strings.TrimSpace(cpuModel)
-	if m := reModelName.FindStringSubmatch(text); len(m) == 2 && strings.TrimSpace(m[1]) != "" {
-		name = strings.TrimSpace(m[1])
-	}
-	if name == "" {
-		name = "Apple GPU"
-	}
-	if m := reGPUCoreCount.FindStringSubmatch(text); len(m) == 2 {
-		if cores, err := strconv.Atoi(m[1]); err == nil && cores > 0 {
-			name = fmt.Sprintf("%s (%d-core GPU)", name, cores)
-		}
-	}
-
-	sample := &GPUSample{Name: name}
-	if m := reDeviceUtil.FindStringSubmatch(text); len(m) == 2 {
-		if v, err := strconv.ParseFloat(m[1], 64); err == nil {
-			val := clampPct(v)
-			sample.UtilPct = &val
-		}
-	}
-
-	if m := reInUseSysMem.FindStringSubmatch(text); len(m) == 2 {
-		if v, err := strconv.ParseUint(m[1], 10, 64); err == nil && v > 0 {
-			sample.MemUsedBytes = &v
-		}
-	} else if m := reAllocSysMem.FindStringSubmatch(text); len(m) == 2 {
-		if v, err := strconv.ParseUint(m[1], 10, 64); err == nil && v > 0 {
-			sample.MemUsedBytes = &v
-		}
-	}
-
-	if sample.MemUsedBytes != nil && totalMemBytes > 0 {
-		total := totalMemBytes
-		sample.MemTotalBytes = &total
-	}
-
-	return sample
+	return parseIOAccelerator(string(raw), cpuModel, totalMemBytes)
 }
 
 func fallbackAppleSiliconGPU(cpuModel string) *GPUSample {

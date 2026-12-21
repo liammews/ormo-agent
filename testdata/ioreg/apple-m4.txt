@@ -1,0 +1,7 @@
++-o AGXAcceleratorG16G  <class AGXAcceleratorG16G, id 0x100000000, registered, matched, active, busy 0 (5586 ms), retain 43>
+    {
+      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=988315648,"Tiler Utilization %"=0,"recoveryCount"=0,"lastRecoveryTime"=0,"Renderer Utilization %"=0,"TiledSceneBytes"=0,"Device Utilization %"=0,"SplitSceneCount"=0,"Allocated PB Size"=40239104,"In use system memory"=82280448}
+      "model" = "Apple M4"
+      "gpu-core-count" = 10
+    }
+

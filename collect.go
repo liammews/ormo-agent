@@ -48,6 +48,7 @@ type Collector struct {
 	docker         *DockerCollector
 	lastDockerTime time.Time
 	lastContainers []ContainerSample
+	gpu            *gpuTracker
 }
 
 func NewCollector(cfg Config) *Collector {
@@ -58,6 +59,7 @@ func NewCollector(cfg Config) *Collector {
 		cpuCores:   runtime.NumCPU(),
 		procCache:  make(map[int32]*cachedProc),
 		docker:     NewDockerCollector(),
+		gpu:        newGPUTracker(),
 	}
 
 	if infos, err := cpu.Info(); err == nil && len(infos) > 0 {
@@ -145,7 +147,8 @@ func (c *Collector) Collect(ctx context.Context) HeartbeatPayload {
 	readBps, writeBps := c.sampleDiskIO(now)
 	disks := collectDisks(ctx, readBps, writeBps)
 	netMetrics := c.sampleNetwork(now)
-	platformTel := collectPlatformTelemetry(ctx, c.cpuModel, memMetrics.TotalBytes)
+	platformTel := c.collectPlatformTelemetry(ctx, c.cpuModel, memMetrics.TotalBytes)
+	gpus := sanitiseGPUs(platformTel.GPUs)
 
 	topProcs := []ProcessSample{}
 	services := []ServiceSample{}
@@ -196,8 +199,8 @@ func (c *Collector) Collect(ctx context.Context) HeartbeatPayload {
 		Memory:       memMetrics,
 		Disks:        disks,
 		Network:      netMetrics,
-		GPU:          primaryGPU(platformTel.GPUs),
-		GPUs:         platformTel.GPUs,
+		GPU:          primaryGPU(gpus),
+		GPUs:         gpus,
 		Services:     services,
 		Containers:   containers,
 		TopProcesses: topProcs,
@@ -746,6 +749,93 @@ func round2(v float64) float64 {
 		return 0
 	}
 	return math.Round(v*100) / 100
+}
+
+// gpuState is the Collector's GPU tracker, made on first use.
+func (c *Collector) gpuState() *gpuTracker {
+	if c.gpu == nil {
+		c.gpu = newGPUTracker()
+	}
+	return c.gpu
+}
+
+// Limits ingest's GPU schema enforces: one bad reading must not get the whole
+// heartbeat rejected, nor break json.Marshal (which refuses NaN and ±Inf).
+const (
+	gpuNameMaxUTF16 = 255       // zod string max() counts UTF-16 code units
+	maxSafeInteger  = 1<<53 - 1 // Number.MAX_SAFE_INTEGER
+	gpuMinTempC     = -50.0
+	gpuMaxTempC     = 200.0
+	gpuMaxPowerW    = 5000.0
+)
+
+// sanitiseGPUs returns a cleaned copy of gpus, at most maxGPUs long, that ingest
+// accepts: readings that can't be right are dropped (nil) rather than sent, and
+// utilisation is clamped to 0–100. The input and its pointers are left untouched.
+func sanitiseGPUs(gpus []GPUSample) []GPUSample {
+	if len(gpus) == 0 {
+		return nil
+	}
+	if len(gpus) > maxGPUs {
+		gpus = gpus[:maxGPUs]
+	}
+	out := make([]GPUSample, 0, len(gpus))
+	for _, g := range gpus {
+		clean := GPUSample{Name: sanitiseGPUName(g.Name)}
+		if v, ok := finite(g.UtilPct); ok {
+			v = clampPct(v)
+			clean.UtilPct = &v
+		}
+		if v, ok := finite(g.TempC); ok && v >= gpuMinTempC && v <= gpuMaxTempC {
+			v = round2(v)
+			clean.TempC = &v
+		}
+		if v, ok := finite(g.PowerW); ok && v >= 0 && v <= gpuMaxPowerW {
+			v = round2(v)
+			clean.PowerW = &v
+		}
+		clean.MemUsedBytes = safeBytes(g.MemUsedBytes)
+		clean.MemTotalBytes = safeBytes(g.MemTotalBytes)
+		out = append(out, clean)
+	}
+	return out
+}
+
+func finite(p *float64) (float64, bool) {
+	if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) {
+		return 0, false
+	}
+	return *p, true
+}
+
+func safeBytes(p *uint64) *uint64 {
+	if p == nil || *p > maxSafeInteger {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// sanitiseGPUName trims the name, falls back to "GPU", and cuts it on a character
+// boundary to what ingest allows.
+func sanitiseGPUName(name string) string {
+	name = strings.TrimSpace(strings.ToValidUTF8(name, "\uFFFD"))
+	units := 0
+	for i, r := range name {
+		n := 1
+		if r > 0xFFFF {
+			n = 2 // a surrogate pair in JavaScript
+		}
+		if units+n > gpuNameMaxUTF16 {
+			name = strings.TrimSpace(name[:i])
+			break
+		}
+		units += n
+	}
+	if name == "" {
+		return "GPU"
+	}
+	return name
 }
 
 func primaryGPU(gpus []GPUSample) *GPUSample {
